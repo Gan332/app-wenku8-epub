@@ -158,26 +158,28 @@ fun ReadingHomeScreen(
 /** 冷启动占位：与「继续阅读」主卡保持相近高度，避免空态闪现后整屏跳位。 */
 @Composable
 private fun ReadingHomeSkeleton() {
-    StudioPanel {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceL),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ShimmerBlock(
-                Modifier
-                    .width(UiDimens.heroCoverWidth)
-                    .aspectRatio(LnrDimens.POSTER_ASPECT)
-                    .clip(RoundedCornerShape(UiDimens.cardCorner)),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+    ShimmerGroup {
+        StudioPanel {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceL),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                ShimmerLine(Modifier.fillMaxWidth(0.35f), heightDp = 12)
-                ShimmerLine(Modifier.fillMaxWidth(0.88f), heightDp = 24)
-                ShimmerLine(Modifier.fillMaxWidth(), heightDp = 14)
-                ShimmerLine(Modifier.fillMaxWidth(0.7f), heightDp = 8)
+                ShimmerBlock(
+                    Modifier
+                        .width(UiDimens.heroCoverWidth)
+                        .aspectRatio(LnrDimens.POSTER_ASPECT)
+                        .clip(RoundedCornerShape(UiDimens.cardCorner)),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+                ) {
+                    ShimmerLine(Modifier.fillMaxWidth(0.35f), heightDp = 12)
+                    ShimmerLine(Modifier.fillMaxWidth(0.88f), heightDp = 24)
+                    ShimmerLine(Modifier.fillMaxWidth(), heightDp = 14)
+                    ShimmerLine(Modifier.fillMaxWidth(0.7f), heightDp = 8)
+                }
             }
         }
     }
@@ -186,22 +188,24 @@ private fun ReadingHomeSkeleton() {
 /** 最近阅读横向轨道的占位：数据返回时不会从一张主卡突然长出一行封面。 */
 @Composable
 private fun ReadingHomeRailSkeleton() {
-    Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
-        ShimmerBlock(Modifier.fillMaxWidth(0.3f).height(UiDimens.touchMin))
-        Row(horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
-            repeat(3) {
-                Column(
-                    modifier = Modifier.width(UiDimens.recentCardWidth),
-                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
-                ) {
-                    ShimmerBlock(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(LnrDimens.POSTER_ASPECT)
-                            .clip(RoundedCornerShape(UiDimens.panelCorner)),
-                    )
-                    ShimmerLine(Modifier.fillMaxWidth(0.88f), heightDp = 14)
-                    ShimmerLine(Modifier.fillMaxWidth(0.45f), heightDp = 10)
+    ShimmerGroup {
+        Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
+            ShimmerBlock(Modifier.fillMaxWidth(0.3f).height(UiDimens.touchMin))
+            Row(horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
+                repeat(3) {
+                    Column(
+                        modifier = Modifier.width(UiDimens.recentCardWidth),
+                        verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
+                    ) {
+                        ShimmerBlock(
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(LnrDimens.POSTER_ASPECT)
+                                .clip(RoundedCornerShape(UiDimens.panelCorner)),
+                        )
+                        ShimmerLine(Modifier.fillMaxWidth(0.88f), heightDp = 14)
+                        ShimmerLine(Modifier.fillMaxWidth(0.45f), heightDp = 10)
+                    }
                 }
             }
         }

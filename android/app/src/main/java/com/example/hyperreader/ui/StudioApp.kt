@@ -34,7 +34,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -99,6 +98,7 @@ import com.example.hyperreader.settings.AppThemeSettings
 import com.example.hyperreader.ui.rememberFloatingBarInset
 import com.example.hyperreader.ui.LocalFloatingBarInset
 import com.example.hyperreader.ui.rememberChromeBackdrop
+import com.example.hyperreader.ui.BlurredBar
 import com.example.hyperreader.ui.BookmarkCenterScreen
 import com.example.hyperreader.ui.BookshelfScreen
 import com.example.hyperreader.ui.EmptyState
@@ -252,7 +252,7 @@ private fun StudioApp(
     // 关闭时回退到原来的整条 NavigationBar / 不透明表面。
     val appTheme by viewModel.appTheme.collectAsStateWithLifecycle(initialValue = AppThemeSettings())
     val floatingBar = appTheme.floatingBottomBar && Build.VERSION.SDK_INT >= 33
-    val chromeBackdrop = rememberChromeBackdrop(floatingBar && appTheme.glassBlur)
+    val chromeBackdrop = rememberChromeBackdrop(appTheme.glassBlur)
     val floatingInset = rememberFloatingBarInset()
     // 标题与返回动作都从 PageChrome 的两个纯函数读（0.19.0-alpha05）：
     // 顶栏标题、顶栏返回按钮、系统返回键三处共用同一份决策，不会各写一遍 `when`。
@@ -297,48 +297,53 @@ private fun StudioApp(
         containerColor = Color.Transparent,
         topBar = {
             // 宽屏：顶栏文字与正文同宽居中，背景仍铺满整屏（避免两侧露底）。
-            Box(
-                Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surface),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-            TopAppBar(
-                title = chromeTitle,
-                modifier = Modifier.widthIn(max = UiDimens.contentMaxWidth).fillMaxWidth(),
-                largeTitle = chromeTitle,
-                subtitle = chromeSubtitle,
-                scrollBehavior = scrollBehavior,
-                color = MiuixTheme.colorScheme.surface,
-                titlePadding = UiDimens.pagePadding,
-                navigationIconPadding = UiDimens.spaceXS,
-                actionIconPadding = UiDimens.spaceXS,
-                // 返回图标按钮取代页内「‹ 返回」文字按钮：位置固定在左槽、措辞统一，
-                // 与 LNR（探索展开页已这么做过）和系统返回键指向同一个动作。
-                navigationIcon = {
-                    if (upTarget != UpTarget.NONE) {
-                        IconButton(onClick = onUp, modifier = Modifier.size(UiDimens.touchMin)) {
-                            Icon(
-                                imageVector = MiuixIcons.Back,
-                                contentDescription = "返回",
-                                tint = MiuixTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                },
-                // 阅读首页的「书签中心」从页内按钮移到顶栏右槽（0.19.0 UI 优化）：
-                // 页内那一行只有这一个按钮，却独占一整行高度；放进顶栏后与返回/搜索
-                // 等页面级动作位置一致，也不再随列表滚走。
-                actions = {
-                    if (state.shellPage() == ShellPage.TABS && state.tab == StudioTab.READING) {
-                        IconButton(onClick = viewModel::openBookmarkCenter, modifier = Modifier.size(UiDimens.touchMin)) {
-                            Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.lnr_outline_bookmark_24px),
-                                contentDescription = "书签中心",
-                                tint = MiuixTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                },
-            )
+            // 毛玻璃开启时顶栏本身透明，由 BlurredBar 在下面采样内容区 backdrop。
+            BlurredBar(chromeBackdrop) {
+                Box(
+                    Modifier.fillMaxWidth().background(
+                        if (chromeBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface,
+                    ),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    TopAppBar(
+                        title = chromeTitle,
+                        modifier = Modifier.widthIn(max = UiDimens.contentMaxWidth).fillMaxWidth(),
+                        largeTitle = chromeTitle,
+                        subtitle = chromeSubtitle,
+                        scrollBehavior = scrollBehavior,
+                        color = if (chromeBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface,
+                        titlePadding = UiDimens.pagePadding,
+                        navigationIconPadding = UiDimens.spaceXS,
+                        actionIconPadding = UiDimens.spaceXS,
+                        // 返回图标按钮取代页内「‹ 返回」文字按钮：位置固定在左槽、措辞统一，
+                        // 与 LNR（探索展开页已这么做过）和系统返回键指向同一个动作。
+                        navigationIcon = {
+                            if (upTarget != UpTarget.NONE) {
+                                IconButton(onClick = onUp, modifier = Modifier.size(UiDimens.touchMin)) {
+                                    Icon(
+                                        imageVector = MiuixIcons.Back,
+                                        contentDescription = "返回",
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        },
+                        // 阅读首页的「书签中心」从页内按钮移到顶栏右槽（0.19.0 UI 优化）：
+                        // 页内那一行只有这一个按钮，却独占一整行高度；放进顶栏后与返回/搜索
+                        // 等页面级动作位置一致，也不再随列表滚走。
+                        actions = {
+                            if (state.shellPage() == ShellPage.TABS && state.tab == StudioTab.READING) {
+                                IconButton(onClick = viewModel::openBookmarkCenter, modifier = Modifier.size(UiDimens.touchMin)) {
+                                    Icon(
+                                        imageVector = ImageVector.vectorResource(R.drawable.lnr_outline_bookmark_24px),
+                                        contentDescription = "书签中心",
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
             }
         },
         bottomBar = {
@@ -379,9 +384,17 @@ private fun StudioApp(
                 }
             }
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                state = snackbarHostState,
+                modifier = Modifier.padding(bottom = if (floatingBar && showTabs) floatingInset else 0.dp),
+            )
+        },
     ) { padding ->
-        StudioBackdrop {
+        Box(Modifier.fillMaxSize()) {
+        StudioBackdrop(
+            modifier = if (chromeBackdrop != null) Modifier.layerBackdrop(chromeBackdrop) else Modifier,
+        ) {
             Column(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -390,14 +403,13 @@ private fun StudioApp(
                     .fillMaxWidth()
                     .padding(padding)
                     .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .then(if (chromeBackdrop != null) Modifier.layerBackdrop(chromeBackdrop) else Modifier)
                     .padding(horizontal = UiDimens.pagePadding),
             ) {
                 // 全屏覆盖页统一转场（0.18.0）：探索详情 / 导出记录 / 榜单展开 / 搜索 / 导出向导 / tab 内容
                 // 五类全屏页互斥，用同一个 AnimatedContent 承载；时长由 Motion 按系统「移除动画」缩放。
+                // 只做淡入淡出：位移与 backdrop 采样内容同时动画会让整页在转场中反复重绘，实测掉帧。
                 val motionFast = Motion.duration(UiDimens.MOTION_FAST)
                 val motionBase = Motion.duration(UiDimens.MOTION_MEDIUM)
-                val motionSlow = Motion.duration(UiDimens.MOTION_SLOW)
                 val overlayKey = when (state.shellPage()) {
                     ShellPage.AUTHOR -> "author"
                     ShellPage.DETAIL -> "detail"
@@ -412,8 +424,7 @@ private fun StudioApp(
                     targetState = overlayKey,
                     modifier = Modifier.weight(1f),
                     transitionSpec = {
-                        (fadeIn(tween(motionBase, easing = DecelerateEasing())) +
-                            slideInHorizontally(tween(motionSlow, easing = DecelerateEasing())) { it / 8 })
+                        fadeIn(tween(motionBase, easing = DecelerateEasing()))
                             .togetherWith(fadeOut(tween(motionFast, easing = DecelerateEasing())))
                     },
                     label = "overlayTransition",
@@ -514,11 +525,7 @@ private fun StudioApp(
                         AnimatedContent(
                             targetState = pageKey,
                             transitionSpec = {
-                                val targetIndex = StudioTab.entries.indexOfFirst { it.name.lowercase() == targetState }
-                                val initialIndex = StudioTab.entries.indexOfFirst { it.name.lowercase() == initialState }
-                                val direction = if (targetIndex > initialIndex) 1 else -1
-                                (fadeIn(tween(motionBase, easing = DecelerateEasing())) +
-                                    slideInHorizontally(tween(motionSlow, easing = DecelerateEasing())) { direction * it / 6 })
+                                fadeIn(tween(motionBase, easing = DecelerateEasing()))
                                     .togetherWith(fadeOut(tween(motionFast, easing = DecelerateEasing())))
                             },
                             label = "pageTransition",
@@ -604,6 +611,7 @@ private fun StudioApp(
             }
             }
             }
+        }
             if (floatingBar) {
                 GlassNavigationBar(
                     items = listOf(
@@ -620,8 +628,8 @@ private fun StudioApp(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = UiDimens.pagePadding)
-                        .fillMaxWidth()
-                        .widthIn(max = UiDimens.floatingNavMaxWidth),
+                        .widthIn(max = UiDimens.floatingNavMaxWidth)
+                        .fillMaxWidth(),
                 )
             }
         }

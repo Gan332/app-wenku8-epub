@@ -332,13 +332,12 @@ fun BookshelfScreen(
                     // 多出一个可滚动的项边界，分组头会把上一组的最后一张卡盖住。
                     item(key = "section-${section.group}") {
                         Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
-                            section.entries.forEachIndexed { index, entry ->
+                            section.entries.forEach { entry ->
                                 BookshelfCard(
                                     entry = entry,
                                     resume = readingProgress[entry.bookId],
                                     now = now,
                                     cachedChapters = state.cacheCounts[entry.bookId] ?: 0,
-                                    // 交错入场：按分组内索引延迟，超过首屏上限后不再累加（AGENTS §4.4）
                                     modifier = Modifier
                                         // 显式给 spec：不传时 Compose 用默认 spring，
                                         // 与同一次交互里 alpha/scale 的 tween 手感不一致，
@@ -347,8 +346,7 @@ fun BookshelfScreen(
                                             fadeInSpec = tween(Motion.duration()),
                                             placementSpec = tween(Motion.duration()),
                                             fadeOutSpec = tween(Motion.duration(UiDimens.MOTION_FAST)),
-                                        )
-                                        .staggeredEnter(index),
+                                        ),
                                     onMore = { menuEntryId = entry.id },
                                     onOpen = {
                                         // 点卡片主体直接读：本地书进阅读器并记阅读，远程书进在线阅读（AGENTS §4.6.1）
@@ -1024,33 +1022,35 @@ private fun ShelfTagEditorSheet(
  */
 @Composable
 private fun BookshelfSkeleton() {
-    Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
-        repeat(2) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = UiDimens.shelfCardMinHeight),
-                cornerRadius = UiDimens.panelCorner,
-                insideMargin = PaddingValues(UiDimens.spaceS),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+    ShimmerGroup {
+        Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
+            repeat(2) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = UiDimens.shelfCardMinHeight),
+                    cornerRadius = UiDimens.panelCorner,
+                    insideMargin = PaddingValues(UiDimens.spaceS),
                 ) {
-                    ShimmerBlock(
-                        Modifier
-                            .size(UiDimens.shelfCoverWidth, UiDimens.shelfCoverHeight)
-                            .clip(RoundedCornerShape(UiDimens.cardCorner)),
-                    )
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .padding(start = UiDimens.spaceM, end = UiDimens.spaceXS),
-                        verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ShimmerLine(Modifier.fillMaxWidth(0.9f), heightDp = 40)
-                        ShimmerLine(Modifier.fillMaxWidth(0.43f), heightDp = 18)
-                        ShimmerLine(Modifier.fillMaxWidth(0.7f), heightDp = 16)
+                        ShimmerBlock(
+                            Modifier
+                                .size(UiDimens.shelfCoverWidth, UiDimens.shelfCoverHeight)
+                                .clip(RoundedCornerShape(UiDimens.cardCorner)),
+                        )
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .padding(start = UiDimens.spaceM, end = UiDimens.spaceXS),
+                            verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
+                        ) {
+                            ShimmerLine(Modifier.fillMaxWidth(0.9f), heightDp = 40)
+                            ShimmerLine(Modifier.fillMaxWidth(0.43f), heightDp = 18)
+                            ShimmerLine(Modifier.fillMaxWidth(0.7f), heightDp = 16)
+                        }
                     }
                 }
             }

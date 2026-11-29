@@ -1,7 +1,6 @@
 package com.example.hyperreader.ui
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -9,22 +8,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -37,8 +35,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 全部基于 Compose 原生动画 API（AGENTS §4.4：UI 唯一组件是 MiuiX，动画用标准 Compose）；
  * 不引入 `compose-animations` 等第三方依赖。设计约束：
  * - **尊重系统「移除动画」**：[scale] 读系统 `ANIMATOR_DURATION_SCALE`（0 = 关闭），时长随之归零；
- * - **长列表只对首屏可见项做延迟**（[staggeredDelay] 对超过 [STAGGER_VISIBLE_LIMIT] 的项不再累加，
- *   否则千条列表里靠后的项要等几秒才出现）；
+ * - **列表入场**：书架卡片改用 `animateItem`，不再对每张卡启动 `Animatable`；
+ *   [staggeredDelayFor] 仅保留为纯逻辑（单测覆盖），避免长列表滚动时反复播放入场；
  * - 交互动效只用 scale/alpha，不做位移，避免与页面转场叠加成眩晕。
  */
 object Motion {
@@ -80,49 +78,6 @@ object Motion {
 }
 
 /**
- * 交错入场：按 [index] 延迟淡入 + 轻微放大（0.98 → 1）。
- *
- * 列表里配合 `itemsIndexed` 使用；[visible] 为 false 时反向收起。
- *
- * 用 [Animatable] 而非 `animateFloatAsState`：后者首次组合时初值就等于 targetValue，
- * 淡入与缩放根本不会播放（首帧直接是终值），交错入场等于没做。
- */
-fun Modifier.staggeredEnter(index: Int, visible: Boolean = true): Modifier = composed {
-    val alpha = remember { Animatable(0f) }
-    val scale = remember { Animatable(ENTER_SCALE_FROM) }
-    // 时长与延迟必须在**组合期**算好再传进去：`LaunchedEffect` 的 block 不是
-    // @Composable 上下文，在里面调 Motion.duration() / staggeredDelay() 编译不过。
-    val alphaDuration = Motion.duration()
-    val scaleDuration = Motion.duration(UiDimens.MOTION_SLOW)
-    val delay = Motion.staggeredDelay(index)
-    LaunchedEffect(visible, index) {
-        coroutineScope {
-            // alpha 与 scale 同时推进：串行 await 会让缩放白白多等一个 alpha 时长
-            launch {
-                alpha.animateTo(
-                    targetValue = if (visible) 1f else 0f,
-                    animationSpec = tween(alphaDuration, delay, FastOutSlowInEasing),
-                )
-            }
-            launch {
-                scale.animateTo(
-                    targetValue = if (visible) 1f else ENTER_SCALE_FROM,
-                    animationSpec = tween(scaleDuration, delay, FastOutSlowInEasing),
-                )
-            }
-        }
-    }
-    graphicsLayer {
-        this.alpha = alpha.value
-        this.scaleX = scale.value
-        this.scaleY = scale.value
-    }
-}
-
-/** 交错入场的起始缩放（轻微放大入场，避免整屏元素同时「弹」出来）。 */
-private const val ENTER_SCALE_FROM = 0.98f
-
-/**
  * 按压反馈：按下 0.97 倍缩放，抬起回弹。
  *
  * **由调用方提供** [interactionSource]：使用 `Modifier.clickable(interactionSource, indication = null)`
@@ -157,18 +112,51 @@ fun ShimmerLine(modifier: Modifier = Modifier, heightDp: Int = 16) {
     )
 }
 
+private val LocalShimmerAlpha = compositionLocalOf<State<Float>?> { null }
+
+/**
+ * 把一组 Shimmer 占位条共享到同一个无限动画。
+ *
+ * 骨架屏里每个 [ShimmerBlock] 各自 `rememberInfiniteTransition` 会产生 N 份计时器；
+ * 用 CompositionLocal 提供一个共享 State，块在 draw 阶段读取，既不重复计时也不触发重组。
+ */
+@Composable
+fun ShimmerGroup(content: @Composable () -> Unit) {
+    if (Motion.scale() == 0f) {
+        content()
+    } else {
+        val transition = rememberInfiniteTransition(label = "shimmerGroup")
+        val alpha = transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.7f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(UiDimens.MOTION_SLOW * 2, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "shimmerAlphaGroup",
+        )
+        CompositionLocalProvider(LocalShimmerAlpha provides alpha) { content() }
+    }
+}
+
 /**
  * Shimmer 骨架块：尺寸完全由 [modifier] 决定。
  *
  * 骨架必须与真实内容同尺寸，否则数据到达时列表整体跳一屏——封面占位、
  * 方块这类非「整行」的骨架只能用这个。
+ *
+ * 放在 [ShimmerGroup] 里时共享同一份 alpha，并在 draw 阶段读取，避免每帧重组；
+ * 单独使用时自己创建动画。
  */
 @Composable
 fun ShimmerBlock(modifier: Modifier = Modifier) {
+    val sharedAlpha = LocalShimmerAlpha.current
+    val standaloneAlpha = if (sharedAlpha == null) shimmerAlpha() else 0f
+    val color = MiuixTheme.colorScheme.onSurface
     Box(
         modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = shimmerAlpha())),
+            .drawBehind { drawRect(color.copy(alpha = sharedAlpha?.value ?: standaloneAlpha)) },
     )
 }
 

@@ -302,17 +302,19 @@ private fun LoginHintCard(onLogin: () -> Unit) {
 /** 榜单骨架：分区头按 48dp 触控高度、书卡按真实封面与标题行占位，数据到达时不跳位。 */
 @Composable
 private fun ExploreRowsSkeleton() {
-    Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
-        ShimmerBlock(Modifier.fillMaxWidth(0.35f).height(UiDimens.touchMin))
-        Row(horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
-            repeat(2) {
-                Column(
-                    modifier = Modifier.width(EXPLORE_CARD_WIDTH),
-                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
-                ) {
-                    ShimmerBlock(Modifier.fillMaxWidth().height(UiDimens.exploreCoverHeight))
-                    ShimmerLine(heightDp = 12)
-                    ShimmerLine(modifier = Modifier.fillMaxWidth(0.7f), heightDp = 12)
+    ShimmerGroup {
+        Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
+            ShimmerBlock(Modifier.fillMaxWidth(0.35f).height(UiDimens.touchMin))
+            Row(horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
+                repeat(2) {
+                    Column(
+                        modifier = Modifier.width(EXPLORE_CARD_WIDTH),
+                        verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
+                    ) {
+                        ShimmerBlock(Modifier.fillMaxWidth().height(UiDimens.exploreCoverHeight))
+                        ShimmerLine(heightDp = 12)
+                        ShimmerLine(modifier = Modifier.fillMaxWidth(0.7f), heightDp = 12)
+                    }
                 }
             }
         }
@@ -412,16 +414,18 @@ private fun ExploreRowSection(
         }
         if (books.isEmpty()) {
             if (loading) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = UiDimens.spaceL),
-                    horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
-                ) {
-                    repeat(3) {
-                        ShimmerBlock(
-                            Modifier
-                                .width(UiDimens.exploreCardWidth)
-                                .height(UiDimens.exploreCoverHeight),
-                        )
+                ShimmerGroup {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = UiDimens.spaceL),
+                        horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
+                    ) {
+                        repeat(3) {
+                            ShimmerBlock(
+                                Modifier
+                                    .width(UiDimens.exploreCardWidth)
+                                    .height(UiDimens.exploreCoverHeight),
+                            )
+                        }
                     }
                 }
             } else {

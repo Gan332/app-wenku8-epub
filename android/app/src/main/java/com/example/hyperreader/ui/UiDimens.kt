@@ -59,6 +59,10 @@ object UiDimens {
     /** 强调色取色器高度（Miuix ColorPicker 需要显式高度）。 */
     val colorPickerHeight: Dp = 180.dp
 
+    /** 主题设置页预览卡尺寸（KernelSU 参考实现约屏幕宽 40%）。 */
+    val themePreviewWidth: Dp = 240.dp
+    val themePreviewHeight: Dp = 220.dp
+
     /** 导出警告列表最大高度（OverlayDialog 内必须限高）。 */
     val warningListMaxHeight: Dp = 260.dp
 

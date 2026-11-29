@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +35,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.hyperreader.core.Wenku8Endpoint
 import com.example.hyperreader.BuildConfig
@@ -51,6 +54,7 @@ import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -670,21 +674,18 @@ private fun RelaySettings(viewModel: StudioViewModel) {
 @Composable
 private fun AppearanceSection(viewModel: StudioViewModel) {
     val theme by viewModel.appTheme.collectAsStateWithLifecycle(initialValue = AppThemeSettings())
-    SettingsScaffold("主题与外观", viewModel::backSettings, listOf(
-        { SectionTitle("配色模式") },
-        {
-            PreferencePanel {
-                AppThemeMode.entries.forEach { mode ->
-                    RadioButtonPreference(
-                        title = mode.label(),
-                        selected = theme.mode == mode,
-                        onClick = { viewModel.setThemeMode(mode) },
-                        insideMargin = PreferenceRowMargin,
-                    )
-                }
-            }
-        },
-        {
+    val modes = listOf(AppThemeMode.SYSTEM, AppThemeMode.LIGHT, AppThemeMode.DARK)
+    val selectedMode = modes.indexOf(theme.mode).coerceAtLeast(0)
+    SettingsScaffold("主题与外观", viewModel::backSettings, buildList<@Composable () -> Unit> {
+        add { ThemePreviewCard() }
+        add {
+            TabRow(
+                tabs = modes.map { it.label() },
+                selectedTabIndex = selectedMode,
+                onTabSelected = { viewModel.setThemeMode(modes[it]) },
+            )
+        }
+        add {
             PreferencePanel {
                 SwitchPreference(
                     title = "使用系统动态色",
@@ -694,9 +695,9 @@ private fun AppearanceSection(viewModel: StudioViewModel) {
                     insideMargin = PreferenceRowMargin,
                 )
             }
-        },
-        { SectionTitle("界面") },
-        {
+        }
+        add { SectionTitle("界面") }
+        add {
             PreferencePanel {
                 SwitchPreference(
                     title = "悬浮胶囊底栏",
@@ -707,15 +708,15 @@ private fun AppearanceSection(viewModel: StudioViewModel) {
                 )
                 SwitchPreference(
                     title = "毛玻璃模糊",
-                    summary = "底栏采样背后内容做模糊；系统不支持时自动回退不透明",
+                    summary = "顶栏与底栏采样背后内容做模糊；系统不支持时自动回退不透明",
                     checked = theme.glassBlur,
                     onCheckedChange = viewModel::setGlassBlur,
                     insideMargin = PreferenceRowMargin,
                 )
             }
-        },
-        { SectionTitle("强调色") },
-        {
+        }
+        add { SectionTitle("强调色") }
+        add {
             Row(horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
                 listOf(0xFFA34B2F.toInt(), 0xFF2D6A4F.toInt(), 0xFF2563EB.toInt(), 0xFF7C3AED.toInt(), 0xFF111827.toInt()).forEach { color ->
                     ColorSwatch(
@@ -725,8 +726,8 @@ private fun AppearanceSection(viewModel: StudioViewModel) {
                     )
                 }
             }
-        },
-        {
+        }
+        add {
             Card(
                 Modifier.fillMaxWidth(),
                 cornerRadius = UiDimens.panelCorner,
@@ -738,8 +739,70 @@ private fun AppearanceSection(viewModel: StudioViewModel) {
                     modifier = Modifier.fillMaxWidth().height(UiDimens.colorPickerHeight),
                 )
             }
-        },
-    ))
+        }
+    })
+}
+
+/**
+ * 主题预览卡：对齐 KernelSU 主题设置页顶部的迷你界面。
+ * 用当前 MiuixTheme 颜色实时绘制，切换模式/强调色后立即反馈。
+ */
+@Composable
+private fun ThemePreviewCard() {
+    val colors = MiuixTheme.colorScheme
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Card(
+            Modifier.width(UiDimens.themePreviewWidth).height(UiDimens.themePreviewHeight),
+            cornerRadius = UiDimens.heroCorner,
+            insideMargin = PaddingValues(UiDimens.spaceS),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
+            ) {
+                Text(
+                    "文库 EPUB 工坊",
+                    fontSize = UiDimens.captionSmall,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                )
+                PreviewBlock(colors.primary.copy(alpha = 0.18f), 40.dp)
+                PreviewBlock(colors.surfaceContainer, 48.dp)
+                PreviewBlock(colors.surfaceContainerHigh, 28.dp)
+                Spacer(Modifier.weight(1f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PreviewDot(colors.primary)
+                    Spacer(Modifier.width(UiDimens.spaceS))
+                    PreviewDot(colors.onSurface.copy(alpha = 0.5f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewBlock(color: Color, height: Dp) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(UiDimens.cardCorner))
+            .background(color),
+    )
+}
+
+@Composable
+private fun PreviewDot(color: Color) {
+    Box(
+        Modifier
+            .size(12.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(color),
+    )
 }
 
 @Composable
