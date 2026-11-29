@@ -601,12 +601,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * 探索榜单两类入口：
-     * - **登录墙内**（`requiresAuth = true`）：`toplist.php` 的四个排序榜，
-     *   走用户**自己的**会话 Cookie（AGENTS §4.5.3：本人登录后按账号权限访问不算规避）；
-     * - **匿名可访问**：年度精选榜与月度新书榜（`/zt/` 公开页）。
+     * 探索榜单：全部是**匿名公开页**（年度精选 + 月度新书）。
      *
-     * 未登录点登录墙榜单只会得到登录提示，不做任何规避；`articlelist.php` 仍不使用。
+     * 0.19.0 起移除 `toplist.php` 的四个登录墙榜单：探索页不再按登录态裁剪内容，
+     * 未登录也能看到完整榜单；`articlelist.php` 仍不使用。
      */
     val explorePages: List<ExplorePage> = ExploreFeed.pages()
 
@@ -614,20 +612,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun ensureExploreLoaded() {
         val current = state.value
         if (current.exploreLoadedOnce) return
-        // 首屏只在“还没有当前榜单”时选默认榜；若当前榜单仍在上一个登录态的墙上，
-        // 必须按新的登录态重选，否则匿名用户会落到「今日更新」并只看到一条登录提示。
-        val loggedIn = app.sessionStore.hasSession()
-        val page = current.activeExplorePage
-            ?.takeIf { ExploreFeed.canLoad(it, loggedIn) }
-            ?: defaultExplorePage()
+        val page = current.activeExplorePage ?: defaultExplorePage()
         loadExplore(page)
     }
 
-    /**
-     * 未登录时的首屏榜单：公开榜（年度精选）不需要会话；登录后再从「今日更新」开始。
-     * 不能把首个登录墙榜单当默认值，否则冷启动首屏只会出现一条登录提示。
-     */
-    private fun defaultExplorePage(): ExplorePage = defaultExplorePage(explorePages, app.sessionStore.hasSession())
+    /** 首屏榜单：全部公开，直接取第一个（年度精选）。 */
+    private fun defaultExplorePage(): ExplorePage = defaultExplorePage(explorePages)
 
     /**
      * 0.18.0：Cloudflare 验证完成后的重试。
@@ -744,10 +734,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun closeExploreExpanded() = mutable.update { it.copy(exploreExpanded = false) }
 
     fun refreshExplore() {
-        val loggedIn = app.sessionStore.hasSession()
-        val page = state.value.activeExplorePage
-            ?.takeIf { ExploreFeed.canLoad(it, loggedIn) }
-            ?: defaultExplorePage()
+        val page = state.value.activeExplorePage ?: defaultExplorePage()
         loadExplore(page, refreshing = true)
     }
 
@@ -2104,13 +2091,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         internal fun shouldStopPublicFetch(consecutiveFailures: Int): Boolean =
             consecutiveFailures >= EXPLORE_PUBLIC_FAILURE_STREAK
 
-        /** 纯函数版本，便于验证匿名/登录两种情况都不会把首屏落到不可加载的榜单。 */
-        internal fun defaultExplorePage(pages: List<ExplorePage>, loggedIn: Boolean): ExplorePage =
-            if (loggedIn) {
-                pages.firstOrNull { it.requiresAuth } ?: pages.first()
-            } else {
-                pages.firstOrNull { !it.requiresAuth } ?: pages.first()
-            }
+        /** 纯函数版本：优先公开页，便于验证首屏不会落到需要登录的榜单。 */
+        internal fun defaultExplorePage(pages: List<ExplorePage>): ExplorePage =
+            pages.firstOrNull { !it.requiresAuth } ?: pages.first()
 
         /** 中继端点非法时的统一提示（要求 https 域名，禁止 IP 与 wenku8 自身域名）。 */
         private const val RELAY_BASE_INVALID = "中继端点无效：需形如 https://relay.example.com，不能用 IP 或 wenku8 自身域名。"

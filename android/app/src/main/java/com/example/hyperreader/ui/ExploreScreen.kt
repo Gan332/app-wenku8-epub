@@ -74,14 +74,13 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 视觉结构：主视觉搜索入口 → 本地索引状态 → 榜单标签 → 带序号的封面轨道。
  * 封面尺寸与间距按 UiDimens 的探索令牌，不复制 LNR 的 Material 卡片参数。
  *
- * 数据来源与合规边界不变：年度/月度榜单走匿名公开页，排行榜与官方标签走用户本人会话
- * （AGENTS §4.2 / §4.5.2）。
+ * 数据来源与合规边界不变：榜单全部走匿名公开页（0.19.0 起不再有登录墙榜单）；
+ * 站内搜索与官方标签仍走用户本人会话（AGENTS §4.2 / §4.5.2）。
  */
 @Composable
 fun ExploreScreen(
     state: StudioUiState,
     viewModel: StudioViewModel,
-    onLogin: () -> Unit,
     onGoToCatalog: () -> Unit,
     onOpenSearch: () -> Unit,
     /**
@@ -118,10 +117,6 @@ fun ExploreScreen(
                     CatalogSectionCard(state = state, onGoToCatalog = onGoToCatalog)
                 }
 
-                if (!state.loggedIn) {
-                    item(key = "login-hint") { LoginHintCard(onLogin = onLogin) }
-                }
-
                 // 榜单切换用 TabRow（对应 LNR 的 PrimaryTabRow）。
                 // 形状差异：LNR 的 Material TabRow 用「下划线指示器」，MiuiX TabRow 用
                 // 「选中项胶囊高亮」且没有指示器插槽，本工程界面统一 MiuiX，故不复刻下划线；
@@ -129,7 +124,7 @@ fun ExploreScreen(
                 item(key = "page-switcher") {
                     val pages = viewModel.explorePages
                     val selectedPageId = state.activeExplorePage?.id
-                        ?: pages.firstOrNull { state.loggedIn || !it.requiresAuth }?.id
+                        ?: pages.firstOrNull()?.id
                     val selectedIndex = pages.indexOfFirst { it.id == selectedPageId }.coerceAtLeast(0)
                     // MiuiX TabRow 的项宽是固定值（默认 76dp），装不下「今日更新」「2026 年度精选」
                     // 这样的标签就会省略成「今日更…」。按最长标题实测后把 min/max 一起放宽，
@@ -275,27 +270,6 @@ private fun ExploreTitleRow(onOpenSearch: () -> Unit) {
             Spacer(Modifier.size(UiDimens.spaceXS))
             Text("搜索")
         }
-    }
-}
-
-/** 未登录提示：榜单与官方标签需要会话，站内搜索同理（AGENTS §4.2）。 */
-@Composable
-private fun LoginHintCard(onLogin: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "登录后可查看排行榜、站内搜索与官方标签",
-            modifier = Modifier.weight(1f),
-            fontSize = UiDimens.caption,
-            color = secondaryTextColor(),
-        )
-        TextButton(
-            text = "登录",
-            onClick = onLogin,
-            modifier = Modifier.heightIn(min = UiDimens.touchMin),
-        )
     }
 }
 

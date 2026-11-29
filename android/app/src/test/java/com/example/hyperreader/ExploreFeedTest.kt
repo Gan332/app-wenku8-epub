@@ -34,29 +34,23 @@ class ExploreFeedTest {
     )
 
     @Test
-    fun pagesCoverAuthAndPublicFeedsInDisplayOrder() {
+    fun pagesCoverOnlyPublicFeedsInDisplayOrder() {
         val pages = ExploreFeed.pages(YearMonth.of(2026, 11))
 
-        assertEquals(12, pages.size)
-        assertEquals(
-            listOf("toplist-lastupdate", "toplist-allvisit", "toplist-postdate", "toplist-anime"),
-            pages.take(4).map { it.id },
-        )
-        assertTrue("前四个排行榜需要登录", pages.take(4).all { it.requiresAuth })
+        assertEquals("0.19.0 起不再生成登录墙榜单", 8, pages.size)
+        assertTrue("探索榜单全部匿名公开", pages.none { it.requiresAuth })
 
         assertEquals(
             listOf("sugoi-2026", "sugoi-2025", "sugoi-2024", "sugoi-2023", "sugoi-2022"),
-            pages.subList(4, 9).map { it.id },
+            pages.take(5).map { it.id },
         )
-        assertTrue("年度精选是公开页", pages.subList(4, 9).none { it.requiresAuth })
 
         assertEquals(
             listOf("booklist-202611", "booklist-202610", "booklist-202609"),
-            pages.drop(9).map { it.id },
+            pages.drop(5).map { it.id },
         )
-        assertEquals("11 月新书", pages[9].title)
-        assertTrue(pages[9].url.endsWith("202611.php"))
-        assertTrue("月度新书是公开页", pages.drop(9).none { it.requiresAuth })
+        assertEquals("11 月新书", pages[5].title)
+        assertTrue(pages[5].url.endsWith("202611.php"))
     }
 
     @Test
@@ -67,15 +61,13 @@ class ExploreFeedTest {
     }
 
     @Test
-    fun defaultPageIsLoadableForBothSessionStates() {
+    fun defaultPageIsAlwaysPublic() {
         val pages = ExploreFeed.pages(YearMonth.of(2026, 11))
-        val anonymous = StudioViewModel.defaultExplorePage(pages, loggedIn = false)
-        val signedIn = StudioViewModel.defaultExplorePage(pages, loggedIn = true)
+        val default = StudioViewModel.defaultExplorePage(pages)
 
-        assertFalse("匿名首屏不能落到登录墙榜单", anonymous.requiresAuth)
-        assertTrue("登录后首屏优先排行榜", signedIn.requiresAuth)
-        assertTrue(ExploreFeed.canLoad(anonymous, loggedIn = false))
-        assertTrue(ExploreFeed.canLoad(signedIn, loggedIn = true))
+        assertEquals("首屏固定为年度精选", pages.first(), default)
+        assertFalse("首屏不能落到登录墙榜单", default.requiresAuth)
+        assertTrue(ExploreFeed.canLoad(default, loggedIn = false))
     }
 
     @Test
