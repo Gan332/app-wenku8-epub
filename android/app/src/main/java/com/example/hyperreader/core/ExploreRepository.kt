@@ -2,21 +2,18 @@ package com.example.hyperreader.core
 
 import com.example.hyperreader.model.SearchBook
 
+/**
+ * 登录墙内的数据源：只剩官方标签这类「可选增强」。
+ *
+ * 探索公开榜已统一由 [ExploreSectionSource] 提供（[Wenku8BookSource] 的探索页提供者），
+ * 不再按登录态裁剪，也不在探索页使用 `toplist.php` / `articlelist.php`。
+ */
 class Wenku8DataSource(
     private val http: Wenku8HttpClient,
     private val sessionStore: SessionGate,
 ) : NovelDataSource {
     override val id = "wenku8"
     override val displayName = "Wenku8 轻小说文库"
-
-    override suspend fun explore(page: ExplorePage): List<SearchBook> {
-        if (page.requiresAuth && !sessionStore.hasSession()) {
-            throw Wenku8Exception("该榜单需要登录 wenku8 后浏览（排行榜与官方标签同样需要登录）。", "AUTH_REQUIRED")
-        }
-        val result = http.fetchText(page.url, "explore:${page.id}", Wenku8Urls.BASE)
-        requireLoggedInPage(result.html)
-        return Wenku8Parser.parseSearchResults(result.html, result.finalUrl)
-    }
 
     /**
      * 官方标签列表（`tags.php` 首页的标签锚点）。只在用户**已登录**时抓取——
@@ -53,15 +50,22 @@ class Wenku8DataSource(
  * 人机验证凭证（由 Application 注入 `clearanceCookieJar()`）。这样即使用户已登录，
  * 公开榜也不会把 `jieqiUserInfo` / `PHPSESSID` 发到匿名页面。
  */
-class ExplorePublicSource(private val http: Wenku8HttpClient) {
-    suspend fun load(page: ExplorePage): List<String> {
-        require(!page.requiresAuth) { "公开榜单不接受登录墙内页面。" }
-        val result = http.fetchText(page.url, "explore-public:${page.id}", Wenku8Urls.BASE)
-        // 正常匿名榜单不会跳登录页；若源站把公开页也重定向过去，给出登录提示而不是空结果。
-        if (Wenku8Parser.looksLikeLoginPage(result.html)) {
+class ExplorePublicSource(private val http: Wenku8HttpClient) : ExploreSectionSource {
+    /** 与 [ExploreFeed] 同源的分区定义；书源侧提供者以它注册 LNR tap page。 */
+    override fun sections(): List<ExploreSection> = ExploreFeed.sections()
+
+    /**
+     * 抓取一个公开榜单行（某年度 / 某月份）。
+     *
+     * 公开页页眉自带登录表单，不能按 HTML 里的表单判登录墙；只看是否被重定向到登录页。
+     * 卡片解析走 [Wenku8Parser.parsePublicCards]（跳过登录表单启发式，但仍识别风控页）。
+     */
+    override suspend fun loadRow(row: ExploreFeedRow): List<SearchBook> {
+        val result = http.fetchText(row.url, "explore-public:${row.id}", Wenku8Urls.BASE)
+        if (Wenku8Url.isLoginUrl(result.finalUrl)) {
             throw Wenku8Exception("公开榜单需要先完成站点登录或浏览器验证。", "AUTH_REQUIRED")
         }
-        return ExploreFeed.parsePublicIds(result.html, result.finalUrl)
+        return Wenku8Parser.parsePublicCards(result.html, result.finalUrl)
     }
 
     /**
@@ -75,7 +79,8 @@ class ExplorePublicSource(private val http: Wenku8HttpClient) {
         require(id.isNotBlank()) { "书籍 ID 无效。" }
         val url = Wenku8Urls.articleInfo(id)
         val result = http.fetchText(url, "explore-public:book:$id", Wenku8Urls.BASE)
-        if (Wenku8Parser.looksLikeLoginPage(result.html)) {
+        // 同上：`articleinfo.php` 页眉也带登录表单，只认最终 URL 被重定向到登录页。
+        if (Wenku8Url.isLoginUrl(result.finalUrl)) {
             throw Wenku8Exception("公开书籍详情需要先完成站点登录或浏览器验证。", "AUTH_REQUIRED")
         }
         val entry = Wenku8Parser.parseCatalogEntry(result.html, result.finalUrl)
@@ -95,17 +100,18 @@ class ExplorePublicSource(private val http: Wenku8HttpClient) {
     }
 }
 
+/**
+ * 探索页的宿主入口。
+ *
+ * 公开榜的分区与行定义由 [ExploreSectionSource]（书源侧的提供者）负责；
+ * 这里保留两件仍按登录态区分的事：官方标签与缺字段卡片的公开补全。
+ */
 class ExploreRepository(
     private val dataSource: NovelDataSource,
     private val publicSource: ExplorePublicSource? = null,
 ) {
     val sourceId = dataSource.id
     val sourceName = dataSource.displayName
-    suspend fun load(page: ExplorePage) = dataSource.explore(page)
-
-    /** 匿名公开榜：只返回书籍 ID，卡片由本地索引与逐本补全提供。 */
-    suspend fun loadPublic(page: ExplorePage): List<String> =
-        requireNotNull(publicSource) { "公开榜单数据源未装配。" }.load(page)
 
     /** 匿名公开榜缺失卡片的补全：只走无会话客户端，绝不回落到带用户 Cookie 的书源。 */
     suspend fun loadPublicBook(bookId: String): SearchBook =

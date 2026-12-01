@@ -6,6 +6,8 @@
         <item name="android:navigationBarColor">@color/paper</item>
         <item name="android:statusBarColor">@color/paper</item>
         <item name="android:windowLightStatusBar">true</item>
+        <!-- LoginActivity 是常亮 WebView：其底部导航按钮/手势条必须用深色，否则白图标压在白底上看不见。 -->
+        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 </resources>

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.hyperreader.Wenku8Application
 import com.example.hyperreader.ui.AppMiuixTheme
+import com.example.hyperreader.ui.SyncSystemBars
 import com.example.hyperreader.ui.UiDimens
 import com.xyreader.core.BookEntity
 import com.xyreader.core.BookFormat
@@ -150,6 +151,9 @@ class OnlineReaderActivity : ComponentActivity() {
                         AppMiuixTheme {
                             var showReaderConfig by rememberSaveable { mutableStateOf(false) }
                             if (showReaderConfig) {
+                                // 配置页跟随应用主题；回到阅读界面后 ReaderPagerArea
+                                // 会按阅读背景重新同步底部手势条。
+                                SyncSystemBars()
                                 ReaderConfigScreen(
                                     repository = repository,
                                     onBack = { showReaderConfig = false },

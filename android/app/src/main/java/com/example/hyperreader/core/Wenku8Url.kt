@@ -183,4 +183,15 @@ object Wenku8Url {
             chapter.copy(id = chapter.id.ifBlank { (index + 1).toString() }, title = chapter.title.trim().ifBlank { "第 ${index + 1} 章" }, url = url)
         }.sortedBy { it.order }
     }
+
+
+    /**
+     * 最终 URL 是否落在登录页。
+     *
+     * 公开页（榜单 / `articleinfo.php`）的页眉自带登录表单，HTML 启发式会误报；匿名链路只认请求最终被重定向到 login.php。
+     */
+    fun isLoginUrl(url: String?): Boolean {
+        val path = runCatching { URI(url.orEmpty()) }.getOrNull()?.path ?: return false
+        return path.trimEnd('/').endsWith("/login.php", ignoreCase = true)
+    }
 }

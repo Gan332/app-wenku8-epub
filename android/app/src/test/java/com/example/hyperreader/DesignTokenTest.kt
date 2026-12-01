@@ -189,15 +189,14 @@ class DesignTokenTest {
         assertEquals("探索书卡封面内缩", 4.dp, LnrDimens.exploreCoverInset)
         assertEquals("探索书卡间距", 4.dp, LnrDimens.exploreCardGap)
         assertEquals("探索书行下留白", 12.dp, LnrDimens.exploreRowBottomPadding)
-        assertEquals("探索展开页单元最小宽", 132.dp, LnrDimens.exploreExpandedCellMin)
     }
 
     /**
      * 封面比例与书卡标题预留高度必须来自令牌，不允许各处自己写一个数。
      *
-     * 3:4 用于阅读首页小卡与探索展开页网格；探索**横排书卡**改用 LNR 自己的 98:138
+     * 3:4 用于阅读首页小卡；探索**横排书卡**改用 LNR 自己的 98:138
      * （见 [LnrDimens.exploreCoverWidth] / [LnrDimens.exploreCoverHeight]）。
-     * 标题预留系数 2.2 来自 LNR 的 `(16.sp * 2.2f).toDp()`，横排书卡与展开页网格共用。
+     * 标题预留系数 2.2 来自 LNR 的 `(16.sp * 2.2f).toDp()`，横排书卡使用。
      */
     @Test
     fun posterAspectIsShared() {
@@ -220,6 +219,43 @@ class DesignTokenTest {
             StudioTab.entries.map { it.name },
         )
         assertEquals("默认首屏必须是「阅读」（LNR MainDestination.Reading 是 entries[0]）", StudioTab.READING, StudioUiState().tab)
+    }
+
+    /**
+     * 系统栏（含底部手势小白条）必须跟随应用主题，而不是系统深色模式（0.19.0）。
+     *
+     * `enableEdgeToEdge()` 默认按系统夜间模式决定图标明暗，与可独立设置的应用主题会分叉：
+     * 深色主题配浅色系统时，白色手势条会消失在深色页面里。主界面与验证窗口统一走
+     * `SyncSystemBars()`；阅读器按阅读背景同步手势条，并在阅读窗口关闭 3 键导航的
+     * 对比度底衬。根 Scaffold 还必须铺主题 surface，否则底栏槽位会露出窗口背景色。
+     */
+    @Test
+    fun systemBarsFollowAppTheme() {
+        val sourceRoot = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
+            .flatMap { dir -> sequenceOf(File(dir, "src/main/java"), File(dir, "app/src/main/java")) }
+            .firstOrNull { it.isDirectory }
+        requireNotNull(sourceRoot) { "未找到 src/main/java" }
+
+        val studio = File(sourceRoot, "com/example/hyperreader/ui/StudioApp.kt").readText()
+        assertTrue("主界面必须在 AppMiuixTheme 内同步系统栏", studio.contains("SyncSystemBars()"))
+        assertTrue(
+            "根 Scaffold 必须铺主题 surface，避免系统栏区域露出窗口背景",
+            studio.contains("containerColor = MiuixTheme.colorScheme.surface"),
+        )
+
+        val challenge = File(sourceRoot, "com/example/hyperreader/auth/CfChallengeActivity.kt").readText()
+        assertTrue("验证窗口必须同步系统栏", challenge.contains("SyncSystemBars()"))
+
+        val reader = File(sourceRoot, "com/xyreader/reader/ReaderScreen.kt").readText()
+        assertTrue(
+            "阅读器手势条必须按阅读背景同步明暗",
+            reader.contains("isAppearanceLightNavigationBars = bgColor.luminance() > 0.5f"),
+        )
+        val readerWindow = File(sourceRoot, "com/example/hyperreader/reader/ReaderWindow.kt").readText()
+        assertTrue(
+            "阅读窗口必须关闭 3 键导航对比度底衬",
+            readerWindow.contains("isNavigationBarContrastEnforced = false"),
+        )
     }
 }
 

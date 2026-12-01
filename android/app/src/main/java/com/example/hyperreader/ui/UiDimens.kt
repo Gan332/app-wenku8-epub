@@ -289,10 +289,7 @@ object LnrDimens {
     /** 书行与下方分割线之间的距离（LNR `padding(bottom = 12.dp)`）。 */
     val exploreRowBottomPadding = 12.dp
 
-    /** 探索展开页网格单元的最小宽度（本工程自定：LNR 展开页用的是列表行，不是网格）。 */
-    val exploreExpandedCellMin = 132.dp
-
-    // —— 纵版封面（阅读首页小卡 / 探索展开页网格）——
+    // —— 纵版封面（阅读首页小卡）——
 
     /** 纵版封面圆角（LNR `Cover(rounded = 6.dp)`）。 */
     val posterCardCorner = 6.dp
@@ -303,7 +300,7 @@ object LnrDimens {
     /** 阅读首页「最近在读」小卡宽度。 */
     val recentCardWidth = 104.dp
 
-    /** 纵版封面比例（宽 : 高）——阅读首页与探索展开页网格共用 3:4（横排书卡用 98:138）。 */
+    /** 纵版封面比例（宽 : 高）——阅读首页 3:4（横排书卡用 98:138）。 */
     const val POSTER_ASPECT = 3f / 4f
 }
 

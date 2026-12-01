@@ -239,6 +239,16 @@ OkHttp 现在显式发 `gzip, deflate`，公开页不再需要先做验证。
 - MiuX 组件**唯一**：0.9.3 起 material/material3/material-icons 全量移除，
   有单测 `mainSourcesUseNoMaterialComponents` 守卫，源码出现 material 引用直接失败
 - 主题色从 `MiuixTheme.colorScheme` 获取，不要写死颜色
+- **系统栏跟随应用主题**（0.19.0）：`enableEdgeToEdge()` 默认只按**系统**深色模式决定
+  状态栏/导航栏图标与底部手势小白条的明暗，而应用主题可独立于系统（浅色/深色/Monet）。
+  主界面与 Cloudflare 验证窗口必须在 `AppMiuixTheme` 内调用 `ui/SystemBars.kt` 的
+  `SyncSystemBars()`，由 `MiuixTheme.colorScheme.surface` 决定图标明暗，并直接设置
+  `window.isNavigationBarContrastEnforced = false`（API 29+），去掉 3 键导航自动加的灰白底衬。
+  根 `Scaffold` 用 `containerColor = MiuixTheme.colorScheme.surface`（不能透明），
+  否则底栏槽位与系统手势区会露出窗口背景色，形成一条与页面不同的色带。
+  阅读器是例外：`com.xyreader` 不得依赖宿主，由 `ReaderPagerArea` 按阅读背景
+  `bgColor.luminance()` 同步手势条明暗（纯白/护眼黄 → 深色图标），`ReaderWindow`
+  同样关闭对比度底衬——**不要**改成固定的 `SystemBarStyle.dark` 一了百了。
 
 ### 4.4.1 页面外框：页名与返回只有一个来源（0.19.0-alpha05）
 
@@ -247,7 +257,7 @@ OkHttp 现在显式发 `gzip, deflate`，公开页不再需要先做验证。
 
 | 函数 | 作用 |
 | --- | --- |
-| `shellPage()` | 当前显示哪一层（详情 > 导出记录 > 榜单展开 > 搜索 > 书签 > 导出向导 > 主导航） |
+| `shellPage()` | 当前显示哪一层（详情 > 导出记录 > 搜索 > 书签 > 导出向导 > 主导航） |
 | `chromeTitle()` | 顶栏页名 |
 | `upTarget()` | 返回键/返回图标该关哪一层；`NONE` = 不拦截，交回系统退出 |
 
@@ -266,15 +276,31 @@ OkHttp 现在显式发 `gzip, deflate`，公开页不再需要先做验证。
 5. **`SettingsScreen` 里不要再接自己的 `BackHandler`**：根 `StudioApp` 已统一处理，
    两处都接会互相抢先、首层按下就弹两层。
 
-### 4.5 探索页自动获取（0.14.0 起；**取代** 0.7.0 的「被动触发」）
+### 4.5 探索页（0.14.0 自动获取；0.19.0 全量重构为双分区同屏）
 
-0.7.0–0.13.0 探索页是**被动触发**的。0.14.0 起改为**自动获取**：
+0.7.0–0.13.0 探索页是**被动触发**的；0.14.0 起改为**自动获取**。0.19.0 全量重构后
+信息架构固定为**两个匿名公开分区同屏**：
 
-- 进入探索页即自动抓取公开榜单，并把**本地索引没有的书自动走书源补全**
-  （`articleinfo.php`），逐个追加进列表；不再要求用户手动更新缓存
-- （`StudioViewModel.EXPLORE_AUTO_FETCH_LIMIT = 20`）：全局限流是
-  1 秒/请求，一次榜单动辄 30+ 本，全抓会让用户干等
-- 「更新书目缓存」仍保留在设置 → 书目缓存，用于一次性批量补全
+- **年度精选**：当前年往前 5 年，每年一行（`/zt/sugoi/{year}.php`）
+- **月度新书**：当前月往前 3 月，每月一行（`/zt/booklist/{yyyyMM}.php`）
+- 行标题只写「2026 年度」「2026 年 11 月」，分区名由分组标题给一次
+- 不再有 TabRow 榜单切换，也没有全屏展开页；每行横向滑动书卡，互不阻塞
+- 探索页的搜索入口在**顶栏**（`StudioApp` 的 tab action），页内不画大标题与搜索按钮
+- 选中标签时暂时隐藏两个榜单分区，只显示标签结果（清除标签即恢复）
+
+数据链路：
+
+- 分区与行定义由 `ExploreFeed.sections()` 生成；`Wenku8BookSource.exploreSectionSource`
+  （`ExploreSectionSource`）与 LNR 的 `ExplorePageProvider` 共用同一实现
+- 公开榜必须走**无会话**的 `ExplorePublicSource` / `Wenku8HttpClient`，
+  即使设备已登录也不得携带 `jieqiUserInfo` / `PHPSESSID`；
+  解析用 `Wenku8Parser.parsePublicCards`（公开页页眉自带登录表单，不能按 HTML 判登录墙）
+- 进入探索页即自动抓取，并把缺作者/封面的书逐本走 `articleinfo.php` 补全；
+  全局预算 `StudioViewModel.EXPLORE_AUTO_FETCH_LIMIT = 20`（全局限流 1 秒/请求），
+  连续失败 `EXPLORE_PUBLIC_FAILURE_STREAK = 3` 即停止本轮，已补结果写入
+  `ExploreCardCache` 跨轮保留
+- 两阶段落地：**页面阶段**逐行请求、每行返回就写入状态；**卡片阶段**在全部行拿到 ID 后
+  统一补全，补一本就刷新包含它的行
 
 仍然生效的边界：
 
@@ -292,6 +318,9 @@ LNR 的书源抽象在 `io.nightfish.lightnovelreader.api`（102 文件），本
   `Wenku8SessionStore`（用户自己的会话 Cookie），**不沿用上游的 `defaultplugin/wenku8`**
   ——上游那份硬编码了作者账号 Cookie 且用 Ktor 绕过限流，理由见 `THIRD_PARTY_NOTICES.md`
 - 装配在 `Wenku8Application.bookSource`；探索页/详情页从这里取数
+- 探索提供者 `Wenku8ExplorePageProvider` 同时实现 LNR `ExplorePageProvider` 与本工程的
+  `ExploreSectionSource`；公开榜取数走注入的无会话 `ExplorePublicSource`，
+  **不**复用书源的会话客户端
 - `permits` 压到 2：节奏由 `HttpRateLimiter` 决定，放大并发只会让请求排队
 
 ### 4.5.2 标签浏览（0.14.0 起；0.14.x 接入官方 `tags.php`）

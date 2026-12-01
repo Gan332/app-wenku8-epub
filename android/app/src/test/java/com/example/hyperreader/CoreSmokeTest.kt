@@ -6,6 +6,7 @@ import com.example.hyperreader.core.CatalogSearchField
 import com.example.hyperreader.core.CatalogStats
 import com.example.hyperreader.core.ExploreBookDetail
 import com.example.hyperreader.core.ExploreBookSeed
+import com.example.hyperreader.core.Wenku8Exception
 import com.example.hyperreader.core.Wenku8Parser
 import com.example.hyperreader.core.Wenku8Url
 import com.example.hyperreader.core.Wenku8Urls
@@ -44,6 +45,48 @@ class CoreSmokeTest {
     fun normalizesNumericBookIdAndRejectsOtherHosts() {
         assertEquals("https://www.wenku8.net/book/2835.htm", Wenku8Url.normalizeSource("2835").toString())
         assertTrue(runCatching { Wenku8Url.assertAllowed("https://example.com/book/1.htm") }.isFailure)
+    }
+
+    @Test
+    fun publicPagesAreNotLoginWallsDespiteHeaderLoginForm() {
+        // 公开榜单/详情页的页眉始终带登录表单，HTML 启发式会误报；
+        // 公开链路只认「最终 URL 被重定向到登录页」。
+        val publicHtml = """
+            <html><body>
+            <form action="https://www.wenku8.net/login.php"><input name="username"></form>
+            <a href="/book/2580.htm">年度精选书</a>
+            </body></html>
+        """.trimIndent()
+        assertTrue(Wenku8Parser.looksLikeLoginPage(publicHtml))
+        assertFalse(Wenku8Url.isLoginUrl("https://www.wenku8.net/zt/sugoi/2026.php"))
+        assertFalse(Wenku8Url.isLoginUrl("https://www.wenku8.net/modules/article/articleinfo.php?id=2580"))
+        assertTrue(Wenku8Url.isLoginUrl("https://www.wenku8.net/login.php"))
+        assertTrue(Wenku8Url.isLoginUrl("https://www.wenku8.net/login.php?action=login"))
+    }
+
+    @Test
+    fun publicCardsIgnoreHeaderLoginFormButStillRejectChallenge() {
+        val publicHtml = """
+            <html><body>
+            <form action="https://www.wenku8.net/login.php"><input name="username"></form>
+            <div><a href="/book/2580.htm">年度精选书</a><span>作者：伏濑</span></div>
+            </body></html>
+        """.trimIndent()
+        val cards = Wenku8Parser.parsePublicCards(publicHtml, "https://www.wenku8.net/zt/sugoi/2026.php")
+        assertEquals(listOf("2580"), cards.map { it.id })
+        assertEquals("年度精选书", cards.single().title)
+        assertTrue(
+            "登录墙链路仍应按页眉表单判登录",
+            runCatching {
+                Wenku8Parser.parseSearchResults(publicHtml, "https://www.wenku8.net/zt/sugoi/2026.php")
+            }.isFailure,
+        )
+
+        val challenge = "<html><head><title>Just a moment...</title></head><body></body></html>"
+        val error = runCatching {
+            Wenku8Parser.parsePublicCards(challenge, "https://www.wenku8.net/zt/sugoi/2026.php")
+        }.exceptionOrNull()
+        assertEquals("UPSTREAM_CHALLENGE", (error as Wenku8Exception).code)
     }
 
     @Test

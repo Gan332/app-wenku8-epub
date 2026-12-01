@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.BatteryManager
+import android.os.Build
+import android.view.Window
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -102,6 +104,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -190,6 +193,12 @@ private tailrec fun Context.findActivity(): ComponentActivity? = when (this) {
 
 /** ReadBackground.argb(Long) 转 Compose Color：0xFFxxxxxx 为负数 Int，Color(Int) 按 ARGB 解析 */
 private fun ReadBackground.toComposeColor(): Color = Color(argb.toInt())
+
+/** API 26–28 的导航栏不能透出内容：浅色纸张必须把导航栏一起染浅，深色图标才看得见。 */
+@Suppress("DEPRECATION")
+private fun Window.matchReaderNavigationBar(background: Color) {
+    navigationBarColor = background.toArgb()
+}
 
 /**
  * 阅读器界面：黑底全屏 Pager + 三分点击（左翻上页 / 中工具栏 / 右翻下页，可配置关闭点击翻页）
@@ -606,6 +615,24 @@ private fun ReaderPagerArea(
     val currentPage = if (upDown) verticalListState.firstVisibleItemIndex else pagerState.currentPage
     // 页面与页边距（ContentScale.Fit 留白）统一使用配置的阅读背景色
     val bgColor = prefs.readBackground.toComposeColor()
+    // 底部手势条跟随阅读底色：纯白 / 护眼黄用深色图标，深色背景用浅色。
+    // 系统默认按「系统深色模式」给，会和用户自选的纸张颜色分叉（白纸上的白条等于消失）。
+    val readerContext = LocalContext.current
+    val readerView = LocalView.current
+    LaunchedEffect(bgColor) {
+        try {
+            readerContext.findActivity()?.window?.let { window ->
+                WindowCompat.getInsetsController(window, readerView)
+                    .isAppearanceLightNavigationBars = bgColor.luminance() > 0.5f
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                } else {
+                    window.matchReaderNavigationBar(bgColor)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
     // 浮层进出与缩放动画统一经 ReaderMotion 换算：系统「移除动画」时归零，
     // 阅读器不再与 App 其它页面的动效行为分叉。
     val barAnim = ReaderMotion.duration()

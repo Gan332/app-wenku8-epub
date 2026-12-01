@@ -8,6 +8,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import com.example.hyperreader.core.Wenku8SessionStore
 import com.example.hyperreader.core.Wenku8Url
 import com.example.hyperreader.core.Wenku8Urls
 import com.example.hyperreader.ui.AppMiuixTheme
+import com.example.hyperreader.ui.SyncSystemBars
 import com.example.hyperreader.ui.UiDimens
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
@@ -60,9 +62,12 @@ class CfChallengeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 与主界面同一套系统栏口径：铺满窗口，手势条/导航栏底色跟随应用主题。
+        enableEdgeToEdge()
         sessionStore = Wenku8SessionStore(this)
         setContent {
             AppMiuixTheme {
+                SyncSystemBars()
                 CfChallengeScreen(
                     onClose = { finish() },
                     onWebViewReady = { webView -> webView.startVerification(targetUrl) { closeWithResult() } },

@@ -4,32 +4,55 @@ import com.example.hyperreader.model.SearchBook
 import java.time.YearMonth
 
 /**
- * 探索页的榜单定义与取数。
+ * 探索页的分区与取数定义。
  *
- * 唯一入口（AGENTS §4.5）：年度精选与月度新书（`/zt/`），走**无会话**客户端。
- * `toplist.php` 的登录墙榜单已于 0.19.0 移除。
+ * 信息架构（0.19.0 全量重构）：
+ * - **年度精选**：当前年份往前 5 年，每年一行；
+ * - **月度新书**：当前月份往前 3 个月，每月一行。
  *
- * 这里只负责“榜单 → 卡片 ID / 卡片”的取数，不含 UI 状态；[com.example.hyperreader.ui.StudioViewModel]
- * 负责把结果合并进页面状态。公开页解析与 [Wenku8DataSource] 保持同一出口，避免两套解析规则。
+ * 两个分区同屏展示，不再用 TabRow 一次只看一个榜。所有行都是匿名公开页
+ * （`/zt/sugoi/{year}.php`、`/zt/booklist/{yyyyMM}.php`），无登录门控。
+ *
+ * 这里只负责“分区 / 行 → 卡片 ID / 卡片”的纯数据规则；页面状态在
+ * [com.example.hyperreader.ui.ExploreState]，网络取数由
+ * [com.example.hyperreader.core.Wenku8ExplorePageProvider] 走无会话客户端。
  */
 object ExploreFeed {
+    /** 年度精选分区 ID。 */
+    const val SECTION_ANNUAL = "annual"
+
+    /** 月度新书分区 ID。 */
+    const val SECTION_MONTHLY = "monthly"
+
     /**
-     * 按当前日期生成榜单：只保留**匿名公开页**（年度精选 + 月度新书）。
+     * 生成两个分区。顺序固定：年度精选在前，月度新书在后。
      *
-     * `toplist.php` 的四个排序榜需要登录会话，已从探索页移除（0.19.0）：
-     * 探索页不再有任何登录门控，未登录也能看到完整榜单。
+     * 行标题不再带分区名（避免「年度精选」出现两次）：
+     * 年度行叫「2026 年度」，月度行叫「2026 年 11 月」。
      */
-    fun pages(today: YearMonth = YearMonth.now()): List<ExplorePage> = buildList {
+    fun sections(today: YearMonth = YearMonth.now()): List<ExploreSection> {
         val year = today.year
-        (0 until 5).forEach { offset ->
+        val annual = (0 until 5).map { offset ->
             val value = year - offset
-            add(ExplorePage("sugoi-$value", "$value 年度精选", Wenku8Urls.sugoi(value), requiresAuth = false))
+            ExploreFeedRow(
+                id = "sugoi-$value",
+                title = "$value 年度",
+                url = Wenku8Urls.sugoi(value),
+            )
         }
-        (0 until 3).forEach { offset ->
+        val monthly = (0 until 3).map { offset ->
             val value = today.minusMonths(offset.toLong())
             val stamp = "${value.year}${value.monthValue.toString().padStart(2, '0')}"
-            add(ExplorePage("booklist-$stamp", "${value.monthValue} 月新书", Wenku8Urls.booklist(stamp), requiresAuth = false))
+            ExploreFeedRow(
+                id = "booklist-$stamp",
+                title = "${value.year} 年 ${value.monthValue} 月",
+                url = Wenku8Urls.booklist(stamp),
+            )
         }
+        return listOf(
+            ExploreSection(SECTION_ANNUAL, "年度精选", annual),
+            ExploreSection(SECTION_MONTHLY, "月度新书", monthly),
+        )
     }
 
     /**
@@ -42,45 +65,66 @@ object ExploreFeed {
     /**
      * 合并榜单顺序与已有卡片：**保留榜单顺序**，只把有卡片的数据补进去。
      *
-     * 公开榜只有 ID：本地索引命中时优先本地（字段更全），未命中的先留空，
-     * 等待后续逐本补全，而不是把整行打乱。
+     * 公开榜卡片可能只有标题/链接；本地索引与逐本补全的卡片各有缺失字段。
+     * 本地字段优先，但本地为空（常见于只有标题的旧索引）时必须用已补全的
+     * 作者/封面填充，否则补全结果永远不会出现在页面上。
      */
     fun mergeCards(
         ids: List<String>,
         catalog: (String) -> SearchBook?,
         remote: Map<String, SearchBook> = emptyMap(),
-    ): List<SearchBook> = ids.distinct().mapNotNull { id -> catalog(id) ?: remote[id] }
-
-    /** 登录墙榜单在未登录时不应发起请求；当前榜单全为公开页，始终可取数。 */
-    fun canLoad(page: ExplorePage, loggedIn: Boolean): Boolean = !page.requiresAuth || loggedIn
+    ): List<SearchBook> = ids.distinct().mapNotNull { id ->
+        val local = catalog(id)
+        val cached = remote[id]
+        when {
+            local == null -> cached
+            cached == null -> local
+            else -> local.copy(
+                title = local.title.ifBlank { cached.title },
+                author = local.author.ifBlank { cached.author },
+                category = local.category.ifBlank { cached.category },
+                status = local.status.ifBlank { cached.status },
+                updatedAt = local.updatedAt.ifBlank { cached.updatedAt },
+                wordCount = local.wordCount ?: cached.wordCount,
+                coverUrl = local.coverUrl?.takeIf { it.isNotBlank() } ?: cached.coverUrl,
+                latestChapter = local.latestChapter.ifBlank { cached.latestChapter },
+                sourceUrl = local.sourceUrl.ifBlank { cached.sourceUrl },
+            )
+        }
+    }
 
     /**
-     * 本页应该逐本补全的 ID：本地索引与已缓存卡片都没有的条目。
+     * 本行应该逐本补全的 ID：本地索引与已缓存卡片都缺少展示字段的条目。
      *
-     * 登录墙榜单（若将来恢复）首屏已带完整卡片，不再逐本补；同一 ID 只补一次。
+     * 公开榜页面经常只给标题链接，作者/封面需要再请求 `articleinfo.php`；
+     * 已补全过（作者与封面都有）的卡片不会重复请求。
      */
     fun missingIds(
-        page: ExplorePage,
         ids: List<String>,
         catalog: (String) -> SearchBook?,
         remote: Map<String, SearchBook> = emptyMap(),
         limit: Int = Int.MAX_VALUE,
     ): List<String> =
-        if (page.requiresAuth) {
-            emptyList()
-        } else {
-            ids.distinct()
-                .filter { catalog(it) == null && remote[it] == null }
-                .take(limit)
-        }
+        ids.distinct()
+            .filter { id ->
+                val local = catalog(id)
+                val cached = remote[id]
+                !(local.hasDisplayDetails() || cached.hasDisplayDetails())
+            }
+            .take(limit)
 }
+
+/** 书卡是否已经有足够展示的字段：作者与封面至少各有一个。 */
+internal fun SearchBook?.hasDisplayDetails(): Boolean =
+    this != null && author.isNotBlank() && !coverUrl.isNullOrBlank()
 
 /**
  * 公开榜卡片的进程内缓存。
  *
- * 公开榜单首屏只取 ID，卡片需要逐本请求 `articleinfo.php`；[com.example.hyperreader.ui.StudioViewModel]
- * 每轮只补 [com.example.hyperreader.ui.StudioViewModel.EXPLORE_AUTO_FETCH_LIMIT] 本。
- * 若不保留已补结果，下一次刷新会从同一批缺失项重新开始，第 21 本之后永远轮不到。
+ * 公开榜单页面可能只给标题链接，卡片需要逐本请求 `articleinfo.php`；
+ * [com.example.hyperreader.ui.StudioViewModel] 每轮只补
+ * [com.example.hyperreader.ui.StudioViewModel.EXPLORE_AUTO_FETCH_LIMIT] 本。
+ * 若不保留已补结果，下一次刷新会从同一批缺失项重新开始，后面的书永远轮不到。
  *
  * 这里只缓存**展示字段**，不参与会话、目录或导出；容量上限按 8 个公开榜单的常见规模取值，
  * 超出后淘汰最早写入的条目，避免长时间使用无限增长。

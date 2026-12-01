@@ -1,14 +1,13 @@
 package com.example.hyperreader
 
-import com.example.hyperreader.core.ExploreBooksRow
 import com.example.hyperreader.core.ExploreBookDetail
 import com.example.hyperreader.core.ExploreBookSeed
-import com.example.hyperreader.core.ExplorePage
 import com.example.hyperreader.model.Book
 import com.example.hyperreader.model.SearchBook
 import com.example.hyperreader.ui.ExploreState
 import com.example.hyperreader.ui.StudioUiState
 import com.example.hyperreader.ui.StudioViewModel
+import java.time.YearMonth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,117 +18,136 @@ import org.junit.Test
 /**
  * 探索页状态迁移的回归基线。
  *
- * 这些规则此前散落在 ViewModel 的协程块里：快速切榜、补全过程中切标签、
- * 未登录点排行榜都可能让旧响应覆盖新页面。纯函数测试把「什么响应能写状态」
+ * 0.19.0 全量重构后，探索页是两个分区、八行同屏：每行独立请求、独立失败。
+ * 这些规则此前散落在 ViewModel 的协程块里：刷新时旧响应后到、标签请求乱序、
+ * 登录态切换都可能让旧数据落回页面。纯函数测试把「什么响应能写哪一行」
  * 钉死，网络层无关。
  */
 class ExploreStateTest {
 
-    private val publicPage = ExplorePage(
-        id = "sugoi-2026",
-        title = "2026 年度精选",
-        url = "https://www.wenku8.net/zt/sugoi/2026.php",
-        requiresAuth = false,
-    )
-    private val authPage = ExplorePage(
-        id = "toplist-lastupdate",
-        title = "今日更新",
-        url = "https://www.wenku8.net/modules/article/toplist.php?sort=lastupdate",
-        requiresAuth = true,
-    )
+    private val reference = YearMonth.of(2026, 11)
+    private val annual2026 = ExploreState.initialSections(reference)[0].rows[0].row
+    private val annual2025 = ExploreState.initialSections(reference)[0].rows[1].row
+    private val monthly202611 = ExploreState.initialSections(reference)[1].rows[0].row
 
     @Test
-    fun loadingClearsPreviousRowsAndMessageAndStartsNewRequest() {
-        val previous = StudioUiState(
-            exploreRows = listOf(ExploreBooksRow("旧榜", listOf(book("old")), "old")),
-            exploreMessage = "旧提示",
-            exploreBusy = false,
-        )
+    fun initialSectionsExposeRealRowTitlesAndStartBusy() {
+        val sections = ExploreState.initialSections(reference)
 
-        val loading = ExploreState.loading(previous, publicPage, requestId = 7)
-
-        assertEquals(publicPage, loading.activeExplorePage)
-        assertEquals(7L, loading.exploreRequestId)
-        assertTrue(loading.exploreBusy)
-        assertFalse(loading.exploreRefreshing)
-        assertNull(loading.exploreMessage)
-        assertTrue(loading.exploreRows.isEmpty())
+        assertEquals(2, sections.size)
+        assertEquals("年度精选", sections[0].section.title)
+        assertEquals("月度新书", sections[1].section.title)
+        assertEquals(8, sections.sumOf { it.rows.size })
+        assertTrue("首帧先占位，避免每行先闪一帧空态", sections.flatMap { it.rows }.all { it.busy })
+        assertTrue(sections.flatMap { it.rows }.all { it.books.isEmpty() })
+        assertEquals("2026 年度", sections[0].rows[0].row.title)
+        assertEquals("2026 年 11 月", sections[1].rows[0].row.title)
     }
 
     @Test
-    fun pullToRefreshKeepsRowsButOnlySpinsTheRefreshIndicator() {
-        val previous = StudioUiState(
-            activeExplorePage = publicPage,
-            exploreRows = listOf(ExploreBooksRow(publicPage.title, listOf(book("1")), publicPage.id)),
-            exploreLoadedOnce = true,
-        )
+    fun beginClearsPreviousCardsAndAllocatesANewRequestId() {
+        val previous = loadedState()
+        val started = ExploreState.begin(previous)
 
-        val refreshing = ExploreState.loading(previous, publicPage, requestId = 11, refreshing = true)
+        assertEquals(1L, started.exploreRequestId)
+        assertTrue(started.exploreLoadedOnce)
+        assertNull(started.exploreMessage)
+        assertFalse(started.exploreRefreshing)
+        assertTrue("新一轮开始时所有行同时进入加载态", started.exploreSections.flatMap { it.rows }.all { it.busy })
+        assertTrue("非刷新模式清空旧卡片", started.exploreSections.flatMap { it.rows }.all { it.books.isEmpty() })
+        assertEquals(
+            "分区结构不因重载而重建",
+            previous.exploreSections.map { it.section.id },
+            started.exploreSections.map { it.section.id },
+        )
+    }
+
+    @Test
+    fun pullToRefreshKeepsCardsAndSpinsOnlyTheIndicator() {
+        val loaded = loadedState()
+        val refreshing = ExploreState.begin(loaded, refreshing = true)
 
         assertTrue(refreshing.exploreRefreshing)
-        assertEquals(previous.exploreRows, refreshing.exploreRows)
-        // 首次页面请求返回后停掉下拉指示器；后台逐本补全不算刷新。
-        val rows = ExploreState.rows(refreshing, publicPage, previous.exploreRows.single().books, requestId = 11, busy = true)
-        assertFalse(rows.exploreRefreshing)
-        assertTrue(rows.exploreBusy)
-        assertEquals(previous.exploreRows, rows.exploreRows)
+        assertEquals(1L, refreshing.exploreRequestId)
+        assertEquals(
+            "刷新期间旧卡片继续显示，不闪空列表",
+            listOf("2026"),
+            row(refreshing, annual2026.id).books.map { it.id },
+        )
+        assertTrue(refreshing.exploreSections.flatMap { it.rows }.all { it.busy })
     }
 
     @Test
-    fun rowsKeepBusyUntilCompletionAndAttachExpandedPageId() {
-        val loading = ExploreState.loading(StudioUiState(), publicPage, requestId = 7)
-        val rows = ExploreState.rows(
-            loading,
-            publicPage,
-            listOf(book("1"), book("2")),
-            requestId = 7,
-            busy = true,
+    fun rowLoadedOnlyTouchesItsOwnRow() {
+        val started = ExploreState.begin(loadedState())
+        val loaded = ExploreState.rowLoaded(
+            started,
+            rowId = annual2025.id,
+            books = listOf(book("2025-a"), book("2025-b")),
+            requestId = started.exploreRequestId,
         )
 
-        assertTrue(rows.exploreBusy)
-        val row = rows.exploreRows.single()
-        assertEquals(publicPage.title, row.title)
-        assertEquals(publicPage.id, row.expandedPageId)
-        assertEquals(listOf("1", "2"), row.books.map { it.id })
-
-        val completed = ExploreState.completed(rows, requestId = 7)
-        assertFalse(completed.exploreBusy)
-        assertNull(completed.exploreMessage)
+        assertEquals(listOf("2025-a", "2025-b"), row(loaded, annual2025.id).books.map { it.id })
+        assertTrue(row(loaded, annual2025.id).loaded)
+        assertFalse(row(loaded, annual2025.id).busy)
+        assertTrue("其它行仍在加载", row(loaded, annual2026.id).busy)
+        assertTrue(row(loaded, monthly202611.id).books.isEmpty())
     }
 
     @Test
-    fun emptyPublicPageCanStayBusyWhileAutoFetching() {
-        val loading = ExploreState.loading(StudioUiState(), publicPage, requestId = 9)
-        val rows = ExploreState.rows(loading, publicPage, emptyList(), requestId = 9, busy = true)
+    fun rowFailedDoesNotStopOtherRows() {
+        val started = ExploreState.begin(loadedState())
+        val failed = ExploreState.rowFailed(
+            started,
+            rowId = annual2026.id,
+            message = "被 Cloudflare 拦截",
+            requestId = started.exploreRequestId,
+        )
 
-        assertTrue(rows.exploreBusy)
-        assertTrue(rows.exploreRows.isEmpty())
-
-        val failed = ExploreState.failed(rows, "该榜单暂时没有内容。", requestId = 9)
-        assertFalse(failed.exploreBusy)
-        assertEquals("该榜单暂时没有内容。", failed.exploreMessage)
+        assertTrue(row(failed, annual2026.id).failed)
+        assertFalse(row(failed, annual2026.id).busy)
+        assertEquals("被 Cloudflare 拦截", row(failed, annual2026.id).message)
+        assertTrue(row(failed, annual2025.id).busy)
     }
 
     @Test
-    fun completionWarningIsShownOnlyWhenTheRequestIsStillCurrent() {
-        val current = ExploreState.loading(StudioUiState(), publicPage, requestId = 12)
+    fun staleRowResponsesCannotOverwriteANewerBatch() {
+        val current = ExploreState.begin(loadedState())
+        val staleId = current.exploreRequestId - 1
 
-        val warned = ExploreState.completed(current, requestId = 12, warning = "补全失败")
-        assertEquals("补全失败", warned.exploreMessage)
-        assertFalse(warned.exploreBusy)
-
-        assertSame(current, ExploreState.completed(current, requestId = 11, warning = "旧请求"))
+        assertSame(
+            current,
+            ExploreState.rowLoaded(current, annual2026.id, listOf(book("late")), requestId = staleId),
+        )
+        assertSame(
+            current,
+            ExploreState.rowFailed(current, annual2026.id, "旧失败", requestId = staleId),
+        )
+        assertSame(current, ExploreState.progress(current, 1, 3, requestId = staleId))
+        assertSame(current, ExploreState.completed(current, requestId = staleId))
+        assertSame(current, ExploreState.failed(current, "旧失败", requestId = staleId))
     }
 
     @Test
     fun progressAdvancesOnFailuresAndLabelsThem() {
-        val current = ExploreState.loading(StudioUiState(), publicPage, requestId = 12)
+        val current = ExploreState.begin(loadedState())
 
-        val first = ExploreState.progress(current, processed = 1, total = 3, requestId = 12, failures = 1)
+        val first = ExploreState.progress(current, processed = 1, total = 3, requestId = 1, failures = 1)
         assertEquals("失败也计入已处理，不能停在 0/3", "正在补全 1/3（失败 1）…", first.exploreMessage)
 
-        val second = ExploreState.progress(first, processed = 2, total = 3, requestId = 12, failures = 1)
+        val second = ExploreState.progress(first, processed = 2, total = 3, requestId = 1, failures = 1)
         assertEquals("正在补全 2/3（失败 1）…", second.exploreMessage)
+    }
+
+    @Test
+    fun completedClearsEveryRowBusyStateAndShowsWarning() {
+        val current = ExploreState.begin(loadedState())
+        val completed = ExploreState.completed(current, requestId = 1, warning = "补全失败")
+
+        assertFalse(completed.exploreRefreshing)
+        assertEquals("补全失败", completed.exploreMessage)
+        assertTrue(completed.exploreSections.flatMap { it.rows }.none { it.busy })
+        assertTrue(completed.exploreLoadedOnce)
     }
 
     @Test
@@ -148,11 +166,6 @@ class ExploreStateTest {
             "2 本公开书目补全失败；已显示 18/40 本，刷新可继续。",
             ExploreState.completionWarning(total = 40, shown = 18, attempted = 2, failures = 2),
         )
-        assertTrue(
-            ExploreState.completionWarning(total = 40, shown = 40, attempted = 20, failures = 2)
-                .orEmpty()
-                .contains("2 本公开书目补全失败"),
-        )
         assertEquals(
             "补全上限之外的条目要提示还能刷新继续",
             "已显示 20/40 本，刷新可继续补全。",
@@ -162,7 +175,7 @@ class ExploreStateTest {
     }
 
     @Test
-    fun emptyPublicFeedDoesNotHideCompletionFailures() {
+    fun emptyPublicResultDoesNotHideCompletionFailures() {
         assertEquals(
             "有 ID 但全部补全失败时，不能误报成空榜",
             "公开书目补全失败：可尝试浏览器验证或稍后刷新。",
@@ -181,38 +194,9 @@ class ExploreStateTest {
     }
 
     @Test
-    fun staleResponsesCannotOverwriteCurrentPage() {
-        val current = ExploreState.loading(StudioUiState(), publicPage, requestId = 8)
-
-        assertSame(current, ExploreState.rows(current, authPage, listOf(book("stale")), requestId = 7))
-        assertSame(current, ExploreState.failed(current, "旧失败", requestId = 7))
-        assertSame(current, ExploreState.progress(current, 1, 3, requestId = 7))
-        assertSame(current, ExploreState.completed(current, requestId = 7))
-    }
-
-    @Test
-    fun rejectedPageAdvancesRequestIdAndInvalidatesInFlightLoad() {
-        val inFlight = ExploreState.loading(
-            StudioUiState(exploreRows = listOf(ExploreBooksRow("旧榜", listOf(book("old")), "old"))),
-            publicPage,
-            requestId = 3,
-        )
-
-        val rejected = ExploreState.rejected(inFlight, authPage, "登录后可查看该榜单。", requestId = 4)
-
-        assertEquals(authPage, rejected.activeExplorePage)
-        assertEquals(4L, rejected.exploreRequestId)
-        assertFalse(rejected.exploreBusy)
-        assertEquals("登录后可查看该榜单。", rejected.exploreMessage)
-        assertTrue(rejected.exploreRows.isEmpty())
-        // 旧请求仍在途时返回，不能把「需要登录」的页面覆盖回公开榜。
-        assertSame(rejected, ExploreState.rows(rejected, publicPage, listOf(book("late")), requestId = 3))
-    }
-
-    @Test
     fun tagSelectionWaitsForServerAndMergesWithoutDuplicates() {
         val selected = ExploreState.selectTag(
-            state = StudioUiState(),
+            state = baseState(),
             tag = "恋爱",
             local = listOf(book("local-1"), book("shared", "本地")),
             loggedIn = true,
@@ -238,7 +222,7 @@ class ExploreStateTest {
     @Test
     fun staleTagResponsesAreIgnoredAfterSwitchingOrClearing() {
         val love = ExploreState.selectTag(
-            state = StudioUiState(),
+            state = baseState(),
             tag = "恋爱",
             local = listOf(book("love")),
             loggedIn = true,
@@ -270,7 +254,7 @@ class ExploreStateTest {
     @Test
     fun anonymousTagSelectionDoesNotStayBusyForever() {
         val selection = ExploreState.selectTag(
-            state = StudioUiState(),
+            state = baseState(),
             tag = "恋爱",
             local = emptyList(),
             loggedIn = false,
@@ -283,14 +267,10 @@ class ExploreStateTest {
     }
 
     @Test
-    fun signingInOrOutInvalidatesSessionScopedContentAndAllowsReload() {
-        val sessionContent = StudioUiState(
+    fun signingInOrOutClearsCardsButKeepsSectionStructure() {
+        val sessionContent = loadedState().copy(
             loggedIn = true,
-            exploreExpanded = true,
             exploreLoadedOnce = true,
-            activeExplorePage = authPage,
-            exploreRows = listOf(ExploreBooksRow("今日更新", listOf(book("old")), authPage.id)),
-            exploreBusy = true,
             exploreMessage = "正在补全 1/3…",
             activeTag = "恋爱",
             tagResults = listOf(book("tag")),
@@ -302,11 +282,11 @@ class ExploreStateTest {
         val signedIn = ExploreState.signedIn(sessionContent, exploreTags = listOf("恋爱", "校园", "奇幻"), requestId = 41)
         assertTrue(signedIn.loggedIn)
         assertEquals(41L, signedIn.exploreRequestId)
-        assertFalse("登录后关闭登录前打开的榜单展开层", signedIn.exploreExpanded)
-        assertTrue(signedIn.exploreRows.isEmpty())
-        assertNull(signedIn.activeExplorePage)
-        assertFalse(signedIn.exploreBusy)
+        assertEquals("年度/月份与登录态无关，保留分区结构", 2, signedIn.exploreSections.size)
+        assertTrue(signedIn.exploreSections.flatMap { it.rows }.all { it.books.isEmpty() })
+        assertTrue(signedIn.exploreSections.flatMap { it.rows }.none { it.busy || it.loaded || it.failed })
         assertFalse(signedIn.exploreLoadedOnce)
+        assertNull(signedIn.exploreMessage)
         assertNull(signedIn.activeTag)
         assertTrue(signedIn.tagResults.isEmpty())
         assertFalse(signedIn.tagBusy)
@@ -315,78 +295,11 @@ class ExploreStateTest {
         val signedOut = ExploreState.signedOut(sessionContent, exploreTags = listOf("恋爱"), requestId = 42)
         assertFalse(signedOut.loggedIn)
         assertEquals(42L, signedOut.exploreRequestId)
-        assertFalse("登出后不能停留在登录墙榜单的展开层", signedOut.exploreExpanded)
-        assertTrue(signedOut.exploreRows.isEmpty())
-        assertNull(signedOut.activeExplorePage)
+        assertTrue(signedOut.exploreSections.flatMap { it.rows }.all { it.books.isEmpty() })
         assertFalse(signedOut.exploreLoadedOnce)
         assertNull(signedOut.activeTag)
         assertTrue(signedOut.tagResults.isEmpty())
         assertEquals(listOf("恋爱"), signedOut.exploreTags)
-    }
-
-    @Test
-    fun sessionReloadIsMarkedLoadedAfterTheRequestCompletes() {
-        val signedOut = ExploreState.signedOut(StudioUiState(loggedIn = true), exploreTags = emptyList(), requestId = 51)
-        assertFalse(signedOut.exploreLoadedOnce)
-
-        val loading = ExploreState.loading(signedOut, publicPage, requestId = 52)
-        val rows = ExploreState.rows(loading, publicPage, listOf(book("1")), requestId = 52)
-
-        assertTrue(
-            "登录态变化后的重载完成后必须记为已加载，否则切回 tab 会再次请求",
-            rows.exploreLoadedOnce,
-        )
-    }
-
-    @Test
-    fun beginAllocatesANewRequestIdWithoutStaleSelfInvalidation() {
-        val signedIn = ExploreState.signedIn(
-            StudioUiState(loggedIn = false, exploreRequestId = 7),
-            exploreTags = emptyList(),
-            requestId = 8,
-        )
-
-        val started = ExploreState.begin(signedIn, authPage)
-
-        assertEquals(
-            "登录清状态后立即重载，新请求不能复用作废掉的登录序号",
-            9L,
-            started.exploreRequestId,
-        )
-        assertTrue(ExploreState.isCurrent(started.exploreRequestId, started.exploreRequestId))
-    }
-
-    @Test
-    fun rejectingALoginWallPageStartsANewRequestThatInvalidatesTheOldOne() {
-        val inFlight = ExploreState.loading(StudioUiState(), publicPage, requestId = 4)
-
-        val rejected = ExploreState.reject(inFlight, authPage, "登录后可查看该榜单。")
-
-        assertEquals(5L, rejected.exploreRequestId)
-        assertFalse(ExploreState.isCurrent(inFlight.exploreRequestId, rejected.exploreRequestId))
-    }
-
-    @Test
-    fun switchingFeedDuringRefreshClearsThePreviousSessionRows() {
-        val previous = StudioUiState(
-            loggedIn = true,
-            activeExplorePage = authPage,
-            exploreRows = listOf(ExploreBooksRow("今日更新", listOf(book("auth")), authPage.id)),
-        )
-
-        val switched = ExploreState.begin(previous, publicPage, refreshing = true)
-
-        assertEquals("换榜时即使带 refreshing 也不能保留旧登录态内容", emptyList<ExploreBooksRow>(), switched.exploreRows)
-        assertFalse(switched.exploreRefreshing)
-        assertTrue(switched.exploreBusy)
-
-        val sameFeed = ExploreState.begin(
-            StudioUiState(activeExplorePage = publicPage, exploreRows = previous.exploreRows),
-            publicPage,
-            refreshing = true,
-        )
-        assertEquals("同一榜单的下拉刷新才保留旧行", previous.exploreRows, sameFeed.exploreRows)
-        assertTrue(sameFeed.exploreRefreshing)
     }
 
     @Test
@@ -435,6 +348,22 @@ class ExploreStateTest {
         assertTrue(StudioViewModel.shouldStopPublicFetch(3))
         assertTrue(StudioViewModel.shouldStopPublicFetch(4))
     }
+
+    private fun baseState() = StudioUiState(exploreSections = ExploreState.initialSections(reference))
+
+    /** 一个「已加载一轮」的状态：2026 年度行有一本书，请求序号 0。 */
+    private fun loadedState(): StudioUiState {
+        val state = baseState()
+        return ExploreState.rowLoaded(
+            state = state,
+            rowId = annual2026.id,
+            books = listOf(book("2026", "2026 的书")),
+            requestId = state.exploreRequestId,
+        )
+    }
+
+    private fun row(state: StudioUiState, rowId: String) =
+        state.exploreSections.flatMap { it.rows }.first { it.row.id == rowId }
 
     private fun detail(title: String) = ExploreBookDetail(
         book = Book(

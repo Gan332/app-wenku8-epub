@@ -277,13 +277,42 @@ object Wenku8Parser {
         return blocks
     }
 
+    /**
+     * 登录页启发式：标题含「登录」、出现 `name="username"` 或表单 action 指向 login。
+     *
+     * **只适用于登录墙内的端点**（搜索、标签、正文）。公开页（榜单、`articleinfo.php`）
+     * 的页眉本身就带登录表单，这里会误报；公开链路请改用 [Wenku8Url.isLoginUrl]
+     * 检查最终 URL 是否被重定向到登录页。
+     */
     fun looksLikeLoginPage(html: String): Boolean {
         val head = html.take(30_000)
         return Regex("<title[^>]*>[^<]*(登录|login)|name=[\"']username[\"']|action=[\"'][^\"']*login", RegexOption.IGNORE_CASE).containsMatchIn(head)
     }
 
-    fun parseSearchResults(html: String, finalUrl: String): List<SearchBook> {
-        if (looksLikeLoginPage(html)) throw Wenku8Exception("搜索需要登录轻小说文库。", "AUTH_REQUIRED")
+    /**
+     * 解析站内搜索/标签页的卡片。
+     *
+     * [checkLogin] 只对**登录墙内**端点开启（默认）；公开榜页眉自带登录表单，
+     * 公开链路应改用 [parsePublicCards]，不能按 HTML 里的表单误判登录墙。
+     */
+    fun parseSearchResults(html: String, finalUrl: String, checkLogin: Boolean = true): List<SearchBook> {
+        if (checkLogin && looksLikeLoginPage(html)) throw Wenku8Exception("搜索需要登录轻小说文库。", "AUTH_REQUIRED")
+        return parseBookCards(html, finalUrl)
+    }
+
+    /**
+     * 解析公开榜单卡片（`/zt/sugoi/`、`/zt/booklist/`）。
+     *
+     * 与登录墙内的 [parseSearchResults] 共用卡片解析，但**不执行登录表单启发式**：
+     * 公开页的页眉始终带登录表单，按 HTML 判断会把正常页面误报成 `AUTH_REQUIRED`。
+     * 风控页仍在这里识别，避免把 `Just a moment...` 当成空榜缓存进跨轮缓存。
+     */
+    fun parsePublicCards(html: String, finalUrl: String): List<SearchBook> {
+        if (looksLikeChallenge(html)) throw Wenku8Exception("源站要求浏览器验证。", "UPSTREAM_CHALLENGE")
+        return parseBookCards(html, finalUrl)
+    }
+
+    private fun parseBookCards(html: String, finalUrl: String): List<SearchBook> {
         val document = Jsoup.parse(html, finalUrl)
         val results = mutableListOf<SearchBook>()
         val seen = mutableSetOf<String>()

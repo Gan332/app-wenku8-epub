@@ -75,13 +75,21 @@ class Wenku8Application : Application() {
     val appUpdateRepository: AppUpdateRepository by lazy { AppUpdateRepository(this) }
     /**
      * 探索页的公开榜使用独立的**无会话**客户端：只带 `cf_clearance`，不沿用会话 Cookie。
-     * 登录墙内的 `toplist.php` 仍走 [Wenku8DataSource] 与用户自己的会话。
+     *
+     * 同一实例同时注入 [ExploreRepository]（缺失卡片补全）与 [bookSource]
+     * （探索页分区取数），保证两条入口共用同一份限流客户端与磁盘缓存。
      */
+    private val explorePublicSource: ExplorePublicSource by lazy {
+        ExplorePublicSource(
+            Wenku8HttpClient(File(cacheDir, "wenku8-explore"), sessionStore.clearanceCookieJar()),
+        )
+    }
+
+    /** 官方标签与公开卡片补全；公开榜行的传输在 [bookSource] 的探索提供者里。 */
     val exploreRepository: ExploreRepository by lazy {
-        val publicClient = Wenku8HttpClient(File(cacheDir, "wenku8-explore"), sessionStore.clearanceCookieJar())
         ExploreRepository(
             dataSource = Wenku8DataSource(jobManager.httpClient(), sessionStore),
-            publicSource = ExplorePublicSource(publicClient),
+            publicSource = explorePublicSource,
         )
     }
 
@@ -89,12 +97,14 @@ class Wenku8Application : Application() {
      * wenku8 书源（LNR 书源体系的本工程落地）。
      *
      * 取数走 [jobManager] 的共享限流客户端与 [sessionStore] 的会话 Cookie；
+     * 探索公开榜改走独立的无会话 [explorePublicSource]；
      * 搜索回调接到本地书目索引上——**不打源站的 `search.php`**（该接口由站点控制登录）。
      */
     val bookSource: Wenku8BookSource by lazy {
         Wenku8BookSource(
             http = jobManager.httpClient(),
             session = sessionStore,
+            publicSource = explorePublicSource,
             catalogSearch = { field, keyword ->
                 catalogRepository.search(
                     keyword,

@@ -70,6 +70,13 @@ class Wenku8BookSource(
     private val http: Wenku8HttpClient,
     private val session: SessionGate,
     /**
+     * 探索公开榜的无会话传输层（只带 `cf_clearance`）。
+     *
+     * 探索页不能复用 [http]：那是带用户会话 Cookie 的共享客户端，公开榜请求必须与
+     * 登录墙链路彻底分开（AGENTS §4.5）。
+     */
+    private val publicSource: ExplorePublicSource,
+    /**
      * 本地书目索引查询（字段, 关键词）→ 命中书目。由宿主注入 `CatalogIndex`，
      * 避免书源反向依赖上层；缺省为空实现（搜索退化为无结果）。
      */
@@ -228,7 +235,18 @@ class Wenku8BookSource(
 
     override val searchProvider: SearchProvider = Wenku8CatalogSearchProvider(catalogSearch)
 
-    override val explorePageProvider: ExplorePageProvider = Wenku8ExplorePageProvider(http)
+    /**
+     * 探索页提供者：同时实现 LNR 的 [ExplorePageProvider] 与本工程的分区数据源。
+     *
+     * 两条入口共用同一份 [ExploreFeed] 定义和同一个无会话 [ExplorePublicSource]，
+     * 因此 App 内探索页与 LNR 默认布局不会各自请求一套数据。
+     */
+    private val exploreProvider = Wenku8ExplorePageProvider(publicSource)
+
+    override val explorePageProvider: ExplorePageProvider = exploreProvider
+
+    /** 本工程探索页读取分区/行数据时使用的入口（见 `ExploreSectionSource`）。 */
+    val exploreSectionSource: ExploreSectionSource = exploreProvider
 
     // ---- 内部工具 ----
 
@@ -311,95 +329,68 @@ class Wenku8BookSource(
 /**
  * 探索页：只挂**匿名可访问**的公开榜单（AGENTS §4.2 白名单内的 `/zt/` 页）。
  *
+ * 信息架构与 `ExploreFeed` 一致：两个分区（年度精选 / 月度新书），每个分区
+ * 按年/月拆成多行。这里同时实现 [ExploreSectionSource]，供 App 自己的探索页
+ * 逐行取数；LNR 默认布局则按分区注册 tap page，在 `getRowsFlow()` 里逐行 emit。
+ *
  * 上游的探索页用 `articlelist.php` / `toplist.php` / `tags.php`；本提供者不碰它们
  * （`articlelist.php` 全工程不用；`toplist.php` / `tags.php` 由用户登录后在
- * `ExploreRepository` 的会话链路里抓，见 AGENTS §4.5.3）。
+ * `ExploreRepository` 的会话链路里抓，见 AGENTS §4.5.2）。
  */
 private class Wenku8ExplorePageProvider(
-    private val http: Wenku8HttpClient,
-) : AbstractDefaultExplorePageProvider() {
+    private val source: ExploreSectionSource,
+) : AbstractDefaultExplorePageProvider(), ExploreSectionSource {
+
+    private val definitions = ExploreFeed.sections()
 
     init {
-        val year = LocalDate.now().year
-        registerTapPage(
-            "sugoi",
-            Wenku8ListTapPage(
-                http = http,
-                tapTitle = "年度精选",
-                urls = (year downTo year - 4).map { Wenku8Urls.sugoi(it) },
-                jobPrefix = "explore:sugoi",
-            ),
-        )
-        registerTapPage(
-            "booklist",
-            Wenku8ListTapPage(
-                http = http,
-                tapTitle = "月度新书",
-                urls = (0 until 3).map { offset ->
-                    Wenku8Urls.booklist(LocalDate.now().minusMonths(offset.toLong()).format(MONTH_FORMATTER))
-                },
-                jobPrefix = "explore:booklist",
-            ),
-        )
+        definitions.forEach { section ->
+            registerTapPage(section.id, Wenku8SectionTapPage(section, source))
+        }
     }
 
-    private companion object {
-        val MONTH_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMM")
-    }
+    override fun sections(): List<ExploreSection> = definitions
+
+    override suspend fun loadRow(row: ExploreFeedRow): List<SearchBook> = source.loadRow(row)
 }
 
 /**
- * 单个探索页：把若干公开榜单 URL 抓下来，合成一行书。
+ * 单个分区（年度精选 / 月度新书）：逐行抓公开榜，并把已到达的行依次 emit。
  *
- * 解析复用 [Wenku8Parser.parseSearchResults]——导出链路与旧的探索页都走它，
- * 对 `/zt/` 榜单页的卡片结构已经验证过。
+ * 每行对应一个 `ExploreBooksRow`，行标题是「2026 年度」「2026 年 11 月」，
+ * 不再把五年/三月合并成一行。解析走 [Wenku8Parser.parsePublicCards] 的公开链路，
+ * 不会把页眉登录表单误判成登录墙。
  */
-private class Wenku8ListTapPage(
-    private val http: Wenku8HttpClient,
-    private val tapTitle: String,
-    private val urls: List<String>,
-    private val jobPrefix: String,
+private class Wenku8SectionTapPage(
+    private val section: ExploreSection,
+    private val source: ExploreSectionSource,
 ) : ExploreTapPageDataSource {
 
-    override val title: String = tapTitle
+    override val title: String = section.title
 
     override fun getRowsFlow(): Flow<List<ExploreBooksRow>> = flow {
-        val books = mutableListOf<SearchBook>()
-        val seen = mutableSetOf<String>()
-        urls.forEachIndexed { index, url ->
-            val page = try {
-                http.fetchText(url, "$jobPrefix:$index", Wenku8Urls.BASE)
+        val rows = mutableListOf<ExploreBooksRow>()
+        for (row in section.rows) {
+            val books = try {
+                source.loadRow(row)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
-                null
+                emptyList()
             }
-            val links = page?.let {
-                runCatching { Wenku8Parser.parseSearchResults(it.html, it.finalUrl) }.getOrDefault(emptyList())
-            }.orEmpty()
-            links.forEach { book ->
-                if (book.id.isNotBlank() && seen.add(book.id)) books += book
-            }
+            rows += ExploreBooksRow(
+                title = row.title,
+                bookList = books.map {
+                    ExploreDisplayBook(
+                        id = it.id,
+                        title = it.title,
+                        author = it.author,
+                        coverUri = it.coverUrl?.let { url -> runCatching { url.toUri() }.getOrNull() } ?: Uri.EMPTY,
+                    )
+                },
+            )
+            emit(rows.toList())
         }
-        if (books.isEmpty()) {
-            emit(emptyList())
-            return@flow
-        }
-        emit(
-            listOf(
-                ExploreBooksRow(
-                    title = tapTitle,
-                    bookList = books.map {
-                        ExploreDisplayBook(
-                            id = it.id,
-                            title = it.title,
-                            author = it.author,
-                            coverUri = it.coverUrl?.let { url -> runCatching { url.toUri() }.getOrNull() } ?: Uri.EMPTY,
-                        )
-                    },
-                ),
-            ),
-        )
     }.flowOn(Dispatchers.IO)
 }
 

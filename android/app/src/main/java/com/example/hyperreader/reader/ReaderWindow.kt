@@ -17,11 +17,17 @@ import androidx.activity.enableEdgeToEdge
  * 本地 EPUB 与在线阅读共用同一套阅读界面，所以两个宿主 Activity 都调用这里。
  */
 internal fun ComponentActivity.applyReaderWindowInsets() {
-    // 阅读器底色固定偏暗：状态/导航栏图标一律用浅色，避免被系统亮色主题判成深色图标
+    // 进入阅读器先给深色系统栏（多数阅读底色偏暗）；拿到阅读背景后，
+    // ReaderScreen 会按 bgColor 重新同步手势条明暗。
     enableEdgeToEdge(
         statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
     )
+    // 阅读底色可以是纯白/护眼黄，3 键导航的深色底衬会和纸张撞色；
+    // 手势条明暗由 ReaderScreen 按阅读背景实时同步。
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        window.isNavigationBarContrastEnforced = false
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode =

@@ -119,7 +119,6 @@ import com.example.hyperreader.model.ExportJob
 import com.example.hyperreader.model.JobStatus
 import com.example.hyperreader.model.SearchField
 import com.example.hyperreader.ui.ExportStep
-import com.example.hyperreader.ui.ExploreExpandedScreen
 import com.example.hyperreader.ui.AuthorWorksScreen
 import com.example.hyperreader.ui.Motion
 import com.example.hyperreader.ui.ShellPage
@@ -130,6 +129,7 @@ import com.example.hyperreader.ui.shellPage
 import com.example.hyperreader.ui.upTarget
 import com.example.hyperreader.ui.UiDimens
 import com.example.hyperreader.ui.StudioBackdrop
+import com.example.hyperreader.ui.SyncSystemBars
 import com.example.hyperreader.ui.StudioTab
 import com.example.hyperreader.ui.StudioUiState
 import com.example.hyperreader.ui.StudioViewModel
@@ -177,6 +177,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        // 系统栏图标与 3 键导航底衬交给 SyncSystemBars 按应用主题同步（见 ui/SystemBars.kt）。
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -184,6 +185,7 @@ class MainActivity : ComponentActivity() {
         handleRoute(intent)
         setContent {
             AppMiuixTheme {
+                SyncSystemBars()
                 StudioApp(
                     viewModel = studioViewModel,
                     onLogin = { loginLauncher.launch(android.content.Intent(this, LoginActivity::class.java)) },
@@ -294,7 +296,9 @@ private fun StudioApp(
         LocalFloatingBarInset provides (if (floatingBar && showTabs) floatingInset else 0.dp),
     ) {
     Scaffold(
-        containerColor = Color.Transparent,
+        // 底栏槽位与系统导航区没有页面内容覆盖，必须铺主题底色；
+        // 透明会露出窗口背景，深色主题下底部多出一条与页面不同的色带。
+        containerColor = MiuixTheme.colorScheme.surface,
         topBar = {
             // 宽屏：顶栏文字与正文同宽居中，背景仍铺满整屏（避免两侧露底）。
             // 毛玻璃开启时顶栏本身透明，由 BlurredBar 在下面采样内容区 backdrop。
@@ -316,7 +320,7 @@ private fun StudioApp(
                         navigationIconPadding = UiDimens.spaceXS,
                         actionIconPadding = UiDimens.spaceXS,
                         // 返回图标按钮取代页内「‹ 返回」文字按钮：位置固定在左槽、措辞统一，
-                        // 与 LNR（探索展开页已这么做过）和系统返回键指向同一个动作。
+                        // 与 LNR 和系统返回键指向同一个动作。
                         navigationIcon = {
                             if (upTarget != UpTarget.NONE) {
                                 IconButton(onClick = onUp, modifier = Modifier.size(UiDimens.touchMin)) {
@@ -341,13 +345,24 @@ private fun StudioApp(
                                     )
                                 }
                             }
+                            // 探索页的站内搜索入口放在顶栏：页内不再画大标题与搜索按钮，
+                            // 与「阅读」的书签入口同一位置，也不随榜单滚走。
+                            if (state.shellPage() == ShellPage.TABS && state.tab == StudioTab.EXPLORE) {
+                                IconButton(onClick = viewModel::openSearchPage, modifier = Modifier.size(UiDimens.touchMin)) {
+                                    Icon(
+                                        imageVector = ImageVector.vectorResource(R.drawable.search_24px),
+                                        contentDescription = "搜索",
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
                         },
                     )
                 }
             }
         },
         bottomBar = {
-            // 全屏覆盖页（详情 / 导出记录 / 榜单展开 / 搜索 / 书签中心 / 导出向导）不显示底部导航。
+            // 全屏覆盖页（详情 / 导出记录 / 搜索 / 书签中心 / 导出向导）不显示底部导航。
             // 判据与页面层级共用 `shellPage()`，避免又多一处手写条件而漂移。
             // 悬浮胶囊开启时不再占用 Scaffold 底栏槽位，改由内容区上方的玻璃胶囊承担。
             if (!floatingBar && state.shellPage() == ShellPage.TABS) {
@@ -405,7 +420,7 @@ private fun StudioApp(
                     .nestedScroll(scrollBehavior.nestedScrollConnection)
                     .padding(horizontal = UiDimens.pagePadding),
             ) {
-                // 全屏覆盖页统一转场（0.18.0）：探索详情 / 导出记录 / 榜单展开 / 搜索 / 导出向导 / tab 内容
+                // 全屏覆盖页统一转场（0.18.0）：探索详情 / 导出记录 / 搜索 / 导出向导 / tab 内容
                 // 五类全屏页互斥，用同一个 AnimatedContent 承载；时长由 Motion 按系统「移除动画」缩放。
                 // 只做淡入淡出：位移与 backdrop 采样内容同时动画会让整页在转场中反复重绘，实测掉帧。
                 val motionFast = Motion.duration(UiDimens.MOTION_FAST)
@@ -414,7 +429,6 @@ private fun StudioApp(
                     ShellPage.AUTHOR -> "author"
                     ShellPage.DETAIL -> "detail"
                     ShellPage.HISTORY -> "history"
-                    ShellPage.EXPANDED -> "expanded"
                     ShellPage.SEARCH -> "search"
                     ShellPage.BOOKMARKS -> "bookmarks"
                     ShellPage.EXPORT -> "export"
@@ -482,7 +496,6 @@ private fun StudioApp(
                     },
                 )
                     "history" -> JobHistoryScreen(state, viewModel)
-                    "expanded" -> ExploreExpandedScreen(state, viewModel)
                     "search" -> SearchScreen(state = state, viewModel = viewModel, onLogin = onLogin, onClose = null)
                     "bookmarks" -> BookmarkCenterScreen(
                         groups = bookmarkGroups,
@@ -591,7 +604,6 @@ private fun StudioApp(
                         viewModel.setTab(StudioTab.SETTINGS)
                         viewModel.openSettingsSection(SettingsSection.CATALOG)
                     },
-                    onOpenSearch = viewModel::openSearchPage,
                 )
                 tabKey == "settings" -> SettingsScreen(
                     viewModel = viewModel,
