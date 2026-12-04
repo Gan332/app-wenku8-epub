@@ -17,6 +17,8 @@ object Wenku8Urls {
     fun publicBase(): String = Wenku8Endpoint.publicBase()
 
     const val LOGIN = "$BASE/login.php"
+    /** 站点主页；探索页「首页」推荐块的来源，不支持中继。 */
+    const val HOME = "$BASE/"
     const val SEARCH = "$BASE/modules/article/search.php"
     const val TOP_LIST = "$BASE/modules/article/toplist.php"
     const val ARTICLE_LIST = "$BASE/modules/article/articlelist.php"
@@ -50,8 +52,15 @@ object Wenku8Urls {
         return "$SEARCH?searchtype=$type&searchkey=$encoded&page=$page"
     }
 
-    fun toplist(sort: String = "lastupdate") = "$TOP_LIST?sort=$sort"
-    fun tag(tag: String) = "$TAGS?t=${gbk(tag)}"
+    fun toplist(sort: String = "lastupdate", page: Int = 1): String {
+        require(page >= 1) { "榜单页码必须从 1 开始。" }
+        return "$TOP_LIST?sort=$sort" + if (page > 1) "&page=$page" else ""
+    }
+
+    fun tag(tag: String, page: Int = 1): String {
+        require(page >= 1) { "标签页码必须从 1 开始。" }
+        return "$TAGS?t=${gbk(tag)}" + if (page > 1) "&page=$page" else ""
+    }
 
     /** 公开年度精选榜，无需登录；可走中继。 */
     fun sugoi(year: Int): String = "${publicBase()}/zt/sugoi/$year.php"

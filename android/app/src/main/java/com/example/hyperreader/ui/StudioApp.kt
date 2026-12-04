@@ -103,6 +103,7 @@ import com.example.hyperreader.ui.BookmarkCenterScreen
 import com.example.hyperreader.ui.BookshelfScreen
 import com.example.hyperreader.ui.EmptyState
 import com.example.hyperreader.ui.ExploreDetailScreen
+import com.example.hyperreader.ui.ExploreExpandedScreen
 import com.example.hyperreader.ui.ExploreScreen
 import com.example.hyperreader.ui.LoadingBlock
 import com.example.hyperreader.ui.ReadingHomeScreen
@@ -428,6 +429,7 @@ private fun StudioApp(
                 val overlayKey = when (state.shellPage()) {
                     ShellPage.AUTHOR -> "author"
                     ShellPage.DETAIL -> "detail"
+                    ShellPage.EXPANDED -> "expanded"
                     ShellPage.HISTORY -> "history"
                     ShellPage.SEARCH -> "search"
                     ShellPage.BOOKMARKS -> "bookmarks"
@@ -495,6 +497,7 @@ private fun StudioApp(
                         viewModel.searchLocal()
                     },
                 )
+                    "expanded" -> ExploreExpandedScreen(state = state, viewModel = viewModel)
                     "history" -> JobHistoryScreen(state, viewModel)
                     "search" -> SearchScreen(state = state, viewModel = viewModel, onLogin = onLogin, onClose = null)
                     "bookmarks" -> BookmarkCenterScreen(
@@ -600,10 +603,6 @@ private fun StudioApp(
                     state = state,
                     viewModel = viewModel,
                     listState = tabListState(StudioTab.EXPLORE),
-                    onGoToCatalog = {
-                        viewModel.setTab(StudioTab.SETTINGS)
-                        viewModel.openSettingsSection(SettingsSection.CATALOG)
-                    },
                 )
                 tabKey == "settings" -> SettingsScreen(
                     viewModel = viewModel,

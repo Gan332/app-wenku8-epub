@@ -1,5 +1,7 @@
 package com.example.hyperreader
 
+import com.example.hyperreader.core.ExploreFeedRow
+import com.example.hyperreader.ui.ExploreExpandedState
 import com.example.hyperreader.ui.ExportStep
 import com.example.hyperreader.ui.SettingsSection
 import com.example.hyperreader.ui.ShellPage
@@ -23,7 +25,7 @@ import org.junit.Test
  * 「标题对但返回键退出 App」或「看得见 A，返回关掉 B」。
  *
  * 这里锁三件事：
- * 1. **层级优先级**：覆盖页先于 tab，覆盖页之间按 同作者 > 详情 > 导出记录 > 搜索 > 书签 > 导出向导；
+ * 1. **层级优先级**：覆盖页先于 tab，覆盖页之间按 同作者 > 详情 > 探索展开页 > 导出记录 > 搜索 > 书签 > 导出向导；
  * 2. **标题与层级一致**：`chromeTitle()` 与 `shellPage()` 同源，不会各说各话；
  * 3. **返回逐级后退**：设置二级页回到索引页；导出打包页退回选章节（已选章节不丢）；
  *    主导航上 `NONE`（不拦截返回键，交回系统）。
@@ -31,6 +33,12 @@ import org.junit.Test
 class PageChromeTest {
 
     private fun state() = StudioUiState()
+
+    private fun expandedState() = state().copy(
+        exploreExpanded = ExploreExpandedState(
+            row = ExploreFeedRow(id = "sugoi-2026", title = "2026 年度"),
+        ),
+    )
 
     @Test
     fun tabPagesReportTheirOwnTitle() {
@@ -56,6 +64,7 @@ class PageChromeTest {
             state().copy(tab = StudioTab.EXPLORE),
             state().copy(tab = StudioTab.SETTINGS, settingsSection = SettingsSection.READER),
             state().copy(exploreDetailId = "2835"),
+            expandedState(),
             state().copy(authorWorksOpen = true),
             state().copy(showJobHistory = true),
             state().copy(searchPageOpen = true),
@@ -74,6 +83,11 @@ class PageChromeTest {
         assertEquals(ShellPage.DETAIL, detail.shellPage())
         assertEquals("书籍详情", detail.chromeTitle())
         assertEquals(UpTarget.CLOSE_DETAIL, detail.upTarget())
+
+        val expanded = expandedState()
+        assertEquals(ShellPage.EXPANDED, expanded.shellPage())
+        assertEquals("2026 年度", expanded.chromeTitle())
+        assertEquals(UpTarget.CLOSE_EXPANDED, expanded.upTarget())
 
         val history = state().copy(tab = StudioTab.READING, showJobHistory = true)
         assertEquals(ShellPage.HISTORY, history.shellPage())
@@ -95,11 +109,12 @@ class PageChromeTest {
      * 用户看到的是优先级最高的那个，返回键也必须先关它。
      */
     @Test
-    fun overlayPriorityIsAuthorThenDetailThenHistoryThenSearchThenBookmarksThenExport() {
+    fun overlayPriorityIsAuthorThenDetailThenExpandedThenHistoryThenSearchThenBookmarksThenExport() {
         // 全部置位：同作者页最优先（它只从详情/书架点开，压在详情之上）
         val all = state().copy(
             authorWorksOpen = true,
             exploreDetailId = "1",
+            exploreExpanded = expandedState().exploreExpanded,
             showJobHistory = true,
             searchPageOpen = true,
             bookmarkCenterOpen = true,
@@ -110,17 +125,22 @@ class PageChromeTest {
 
         // 去掉同作者 → 详情
         assertEquals(ShellPage.DETAIL, all.copy(authorWorksOpen = false).shellPage())
-        // 再去掉详情 → 导出记录
-        assertEquals(ShellPage.HISTORY, all.copy(authorWorksOpen = false, exploreDetailId = null).shellPage())
+        // 再去掉详情 → 展开页
+        val withoutDetail = all.copy(authorWorksOpen = false, exploreDetailId = null)
+        assertEquals(ShellPage.EXPANDED, withoutDetail.shellPage())
+        assertEquals(UpTarget.CLOSE_EXPANDED, withoutDetail.upTarget())
+        // 再去掉展开页 → 导出记录
+        val withoutExpanded = withoutDetail.copy(exploreExpanded = null)
+        assertEquals(ShellPage.HISTORY, withoutExpanded.shellPage())
         // 再去掉记录 → 搜索
         assertEquals(
             ShellPage.SEARCH,
-            all.copy(authorWorksOpen = false, exploreDetailId = null, showJobHistory = false).shellPage(),
+            withoutExpanded.copy(showJobHistory = false).shellPage(),
         )
         // 再去掉搜索 → 书签
         assertEquals(
             ShellPage.BOOKMARKS,
-            all.copy(authorWorksOpen = false, exploreDetailId = null, showJobHistory = false, searchPageOpen = false).shellPage(),
+            withoutExpanded.copy(showJobHistory = false, searchPageOpen = false).shellPage(),
         )
         // 只留导出向导 → 导出
         assertEquals(ShellPage.EXPORT, state().copy(exportStep = ExportStep.PACKAGING).shellPage())
@@ -181,6 +201,7 @@ class PageChromeTest {
         val samples = listOf(
             state(),
             state().copy(exploreDetailId = "1"),
+            expandedState(),
             state().copy(authorWorksOpen = true),
             state().copy(showJobHistory = true),
             state().copy(searchPageOpen = true),

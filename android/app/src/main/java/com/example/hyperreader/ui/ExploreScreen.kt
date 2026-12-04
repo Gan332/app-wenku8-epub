@@ -2,104 +2,131 @@ package com.example.hyperreader.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.example.hyperreader.MessageCard
+import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 
 /**
- * 探索页（0.19.0 全量重构）。
+ * 探索页（LNR 复刻）：三个标签页 首页 / 全部 / 分类。
  *
- * 信息架构：两个匿名公开分区同屏展示——**年度精选**（当前年往前 5 年，每年一行）与
- * **月度新书**（当前月往前 3 月，每月一行），每行横向滑动、互不阻塞。
- * 不再有 TabRow 切换与全屏展开页：一屏之内纵向浏览全部行即可。
+ * - **首页**：站点主页 `#centers` 的推荐块，未登录时回落到公开年度榜；
+ * - **全部**：公开年/月榜 + 登录后的 toplist 榜单；
+ * - **分类**：官方 / 本地标签行。
  *
- * 取数边界（AGENTS §4.5）：分区与行定义来自书源的
- * [com.example.hyperreader.core.ExploreSectionSource]，走**无会话**公开链路；
- * 标签增强（`tags.php`）与站内搜索才使用用户本人会话。
- *
- * 页名与搜索入口都在顶栏（`PageChrome` / `StudioApp`），页内不再画大标题。
- * 选中标签时只显示标签结果，榜单分区暂时收起，避免两套结果抢注意力。
+ * 每行横向滑动，行标题右侧的箭头进入全屏展开页；行与行独立取数，互不阻塞。
+ * 页名与搜索入口都在顶栏（`PageChrome` / `StudioApp`），页内不画大标题。
  */
 @Composable
 fun ExploreScreen(
     state: StudioUiState,
     viewModel: StudioViewModel,
-    onGoToCatalog: () -> Unit,
     /**
      * 探索页滚动位置由宿主持有（`StudioApp` 按 tab 缓存），
      * 避免切走 tab 再回来时列表跳回顶部。
      */
     listState: LazyListState,
 ) {
-    // 进入探索页即自动抓取公开榜（AGENTS §4.5）；只触发一次，切回 tab 不重复请求。
+    // 进入探索页即自动抓取当前标签页（AGENTS §4.5）；切回 tab 不重复请求。
     LaunchedEffect(Unit) { viewModel.ensureExploreLoaded() }
-    PullToRefresh(
-        // 首次加载用行内骨架，不再叠加下拉刷新指示器（避免两套加载提示）。
-        isRefreshing = state.exploreRefreshing,
-        onRefresh = viewModel::refreshExplore,
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                state = listState,
-                // 左右内边距由宿主给一次（StudioApp 的 Column 已 padding(pagePadding)）。
-                contentPadding = PaddingValues(top = UiDimens.spaceL, bottom = UiDimens.spaceL + LocalFloatingBarInset.current),
-                verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
-            ) {
-                item(key = "catalog") {
-                    ExploreCatalogCard(state = state, onGoToCatalog = onGoToCatalog)
-                }
+    // 切换标签页时回到顶部：三个标签页的行数差异很大，沿用旧偏移会落在半空。
+    // 只在**本次组合内**真的换了 tab 时滚；从别的底部 tab 切回探索页时保留宿主持有的位置。
+    val lastTabId = remember { mutableStateOf(state.selectedExploreTabId) }
+    LaunchedEffect(state.selectedExploreTabId) {
+        if (lastTabId.value != state.selectedExploreTabId) {
+            listState.scrollToItem(0)
+            lastTabId.value = state.selectedExploreTabId
+        }
+    }
 
-                // —— 标签浏览（0.14.x 起，官方标签需登录，未登录回落到本地索引）——
-                if (state.exploreTags.isNotEmpty()) {
-                    item(key = "tags") {
-                        ExploreTagSection(
-                            tags = state.exploreTags,
-                            activeTag = state.activeTag,
-                            onSelect = viewModel::selectTag,
-                            onClear = viewModel::clearTag,
-                        )
+    val sections = state.exploreSections
+    val selectedIndex = sections.indexOfFirst { it.section.id == state.selectedExploreTabId }
+        .coerceAtLeast(0)
+    val section = sections.getOrNull(selectedIndex)
+
+    Column(Modifier.fillMaxSize()) {
+        if (sections.isNotEmpty()) {
+            TabRow(
+                tabs = sections.map { it.section.title },
+                selectedTabIndex = selectedIndex,
+                onTabSelected = { index -> sections.getOrNull(index)?.let { viewModel.selectExploreTab(it.section.id) } },
+                modifier = Modifier.fillMaxWidth(),
+                height = UiDimens.touchMin,
+            )
+        }
+        PullToRefresh(
+            // 首次加载用行内骨架，不再叠加下拉刷新指示器（避免两套加载提示）。
+            isRefreshing = state.exploreRefreshing,
+            onRefresh = viewModel::refreshExplore,
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = listState,
+                    // 左右内边距由宿主给一次（StudioApp 的 Column 已 padding(pagePadding)）。
+                    contentPadding = PaddingValues(
+                        top = UiDimens.spaceL,
+                        bottom = UiDimens.spaceL + LocalFloatingBarInset.current,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+                ) {
+                    state.exploreMessage?.let { message ->
+                        item(key = "explore-message") { MessageCard(message) }
                     }
-                }
-
-                // 补全进度与整轮提示放在榜单之前：它是全局状态，放在列表末尾会被 8 行推得很远。
-                state.exploreMessage?.let { message ->
-                    item(key = "explore-message") { MessageCard(message) }
-                }
-
-                val activeTag = state.activeTag
-                if (activeTag != null) {
-                    item(key = "tag-results") {
-                        ExploreTagResultSection(
-                            tag = activeTag,
-                            books = state.tagResults,
-                            busy = state.tagBusy,
-                            message = state.tagMessage,
-                            onOpenBook = { viewModel.openSearchBook(it) },
-                        )
-                    }
-                } else {
-                    state.exploreSections.forEach { section ->
-                        item(key = "section-${section.section.id}") {
-                            SectionHeader(title = section.section.title, minRowHeight = true)
+                    val current = section
+                    val currentError = current?.error
+                    when {
+                        current == null -> item(key = "missing") { LoadingBlock("正在准备探索页…") }
+                        current.rows.isEmpty() && current.busy -> item(key = "loading") {
+                            LoadingBlock("正在加载${current.section.title}…")
                         }
-                        items(section.rows, key = { it.row.id }) { row ->
-                            ExploreRowSection(
-                                rowState = row,
-                                onOpenBook = { viewModel.openSearchBook(it) },
+                        currentError != null && current.rows.all { it.books.isEmpty() } -> item(key = "error") {
+                            EmptyState(
+                                title = "这一页暂时不可用",
+                                description = currentError,
+                                actionLabel = "重试",
+                                onAction = { viewModel.refreshExplore() },
                             )
                         }
+                        current.rows.isEmpty() && current.loaded -> item(key = "empty") {
+                            EmptyState(
+                                title = "暂时没有内容",
+                                description = if (state.selectedExploreTabId == com.example.hyperreader.core.ExploreFeed.TAB_TAGS) {
+                                    "还没有可用的标签，先更新书目缓存或登录站点。"
+                                } else {
+                                    "下拉刷新可重试。"
+                                },
+                                actionLabel = "刷新",
+                                onAction = { viewModel.refreshExplore() },
+                            )
+                        }
+                        else -> {
+                            items(
+                                items = ExploreState.visibleRows(state, current),
+                                key = { it.row.id },
+                            ) { row ->
+                                ExploreRowSection(
+                                    rowState = row,
+                                    onOpenBook = { viewModel.openSearchBook(it) },
+                                    onExpand = { viewModel.openExploreExpanded(row.row) },
+                                )
+                            }
+                        }
                     }
                 }
+                AppScrollBar(listState)
             }
-            AppScrollBar(listState)
         }
     }
 }

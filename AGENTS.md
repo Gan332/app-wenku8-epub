@@ -257,7 +257,7 @@ OkHttp 现在显式发 `gzip, deflate`，公开页不再需要先做验证。
 
 | 函数 | 作用 |
 | --- | --- |
-| `shellPage()` | 当前显示哪一层（详情 > 导出记录 > 搜索 > 书签 > 导出向导 > 主导航） |
+| `shellPage()` | 当前显示哪一层（同作者 > 详情 > 探索展开页 > 导出记录 > 搜索 > 书签 > 导出向导 > 主导航） |
 | `chromeTitle()` | 顶栏页名 |
 | `upTarget()` | 返回键/返回图标该关哪一层；`NONE` = 不拦截，交回系统退出 |
 
@@ -276,26 +276,35 @@ OkHttp 现在显式发 `gzip, deflate`，公开页不再需要先做验证。
 5. **`SettingsScreen` 里不要再接自己的 `BackHandler`**：根 `StudioApp` 已统一处理，
    两处都接会互相抢先、首层按下就弹两层。
 
-### 4.5 探索页（0.14.0 自动获取；0.19.0 全量重构为双分区同屏）
+### 4.5 探索页（0.14.0 自动获取；LNR 复刻：三标签页）
 
-0.7.0–0.13.0 探索页是**被动触发**的；0.14.0 起改为**自动获取**。0.19.0 全量重构后
-信息架构固定为**两个匿名公开分区同屏**：
+0.7.0–0.13.0 探索页是**被动触发**的；0.14.0 起改为**自动获取**。当前信息架构按 LNR
+复刻为**三个标签页**，且**没有登录墙**：
 
-- **年度精选**：当前年往前 5 年，每年一行（`/zt/sugoi/{year}.php`）
-- **月度新书**：当前月往前 3 月，每月一行（`/zt/booklist/{yyyyMM}.php`）
-- 行标题只写「2026 年度」「2026 年 11 月」，分区名由分组标题给一次
-- 不再有 TabRow 榜单切换，也没有全屏展开页；每行横向滑动书卡，互不阻塞
+- **首页**：站点主页 `#centers` 的 3 个推荐块（`Wenku8Parser.parseHomeBlocks`）；
+  主页被 403/登录墙拦截或解析为空时，回落到公开年度榜前 3 行（`ExploreFeed.homeFallbackRows()`）
+- **全部**：公开年度精选（当前年往前 5 年）+ 月度新书（当前月往前 3 月）+
+  四类 `toplist.php` 榜单（热门/动画化/今日更新/新书一览）
+- **分类**：官方 `tags.php` 标签（登录后）与本地书目索引标签合并后，最多 49 行
+- 每行横向滑动书卡，行标题右侧箭头进入**全屏展开页**（纵向书卡列表）；
+  年/月榜不翻页，榜单/标签行支持继续翻页与本地筛选
 - 探索页的搜索入口在**顶栏**（`StudioApp` 的 tab action），页内不画大标题与搜索按钮
-- 选中标签时暂时隐藏两个榜单分区，只显示标签结果（清除标签即恢复）
+- **未登录不弹登录墙**：`requiresSession` 的行（toplist）由 `ExploreState.visibleRows`
+  直接隐藏；公开年/月榜、首页兜底与本地标签始终可用，单行失败只影响本行
 
 数据链路：
 
 - 分区与行定义由 `ExploreFeed.sections()` 生成；`Wenku8BookSource.exploreSectionSource`
   （`ExploreSectionSource`）与 LNR 的 `ExplorePageProvider` 共用同一实现
-- 公开榜必须走**无会话**的 `ExplorePublicSource` / `Wenku8HttpClient`，
+- 公开年/月榜与首页必须走**无会话**的 `ExplorePublicSource` / `Wenku8HttpClient`，
   即使设备已登录也不得携带 `jieqiUserInfo` / `PHPSESSID`；
-  解析用 `Wenku8Parser.parsePublicCards`（公开页页眉自带登录表单，不能按 HTML 判登录墙）
-- 进入探索页即自动抓取，并把缺作者/封面的书逐本走 `articleinfo.php` 补全；
+  解析用 `Wenku8Parser.parsePublicCards` / `parseHomeBlocks`（公开页页眉自带登录表单，
+  不能按 HTML 判登录墙，只看最终落地 URL）
+- `toplist.php` / `tags.php` 仅在用户已登录时走**本人会话**的 `Wenku8DataSource`；
+  未登录时 top 行隐藏、分类退化为本地索引标签
+- 行 URL 在请求前经 `ExploreFeedRow.resolveUrl()` 按当前 `publicBase()` 重新生成：
+  用户切换第三方中继后立即生效，图片 CDN 仍直连（中继白名单不含 `/image/`）
+- 进入探索页即自动抓取当前标签页，并把缺作者/封面的书逐本走 `articleinfo.php` 补全；
   全局预算 `StudioViewModel.EXPLORE_AUTO_FETCH_LIMIT = 20`（全局限流 1 秒/请求），
   连续失败 `EXPLORE_PUBLIC_FAILURE_STREAK = 3` 即停止本轮，已补结果写入
   `ExploreCardCache` 跨轮保留
@@ -323,18 +332,21 @@ LNR 的书源抽象在 `io.nightfish.lightnovelreader.api`（102 文件），本
   **不**复用书源的会话客户端
 - `permits` 压到 2：节奏由 `HttpRateLimiter` 决定，放大并发只会让请求排队
 
-### 4.5.2 标签浏览（0.14.0 起；0.14.x 接入官方 `tags.php`）
+### 4.5.2 标签浏览（0.14.0 起；LNR 分类页）
 
-探索页有「按标签浏览」区，标签两路合并、官方在前（`StudioViewModel.mergedTags`）：
+分类标签页把标签渲染成**多行**（每行一个标签的横向书卡），标签两路合并、官方在前
+（`StudioViewModel.mergedTags`）：
 
 - **官方标签**（登录后）：`tags.php` 首页的标签锚点，由 `Wenku8DataSource.officialTags()`
   用**用户本人会话**抓取，`Wenku8Parser.parseTagList` 按 GBK 解码 `t` 参数；
   冷启动已有会话与登录返回（`refreshSession`）时各拉一次，失败静默
 - **本地索引标签**（始终）：已抓 `articleinfo.php` 的「作品Tags」由 `CatalogIndex.tagIndex`
   聚合（`CatalogRepository.tagList()` / `searchTag()`），未登录时的唯一来源，断网可用
-- 选中标签（`StudioViewModel.selectTag`）：本地结果**立即**显示；已登录时再用
-  `tags.php?t=X`（`Wenku8DataSource.tagBooks`，交互档节流）的结果合并覆盖，
-  服务端失败保留本地结果、只提示原因
+- 分类页行定义：`ExploreFeed.tagRows(tags)` 去空白、去重、最多 49 行；
+  已登录时每行取 `tags.php?t=X` 第 1 页（`Wenku8DataSource.tagPage`），
+  未登录时用本地索引 `tagLookup(tag)` 兜底；单行失败不阻塞其它行
+- 展开某一行后可按页追加（`ExploreRowPage.hasNext`），并做本地筛选；
+  旧的 `selectTag` 状态只在其它入口复用，不再是探索页的主界面
 
 
 

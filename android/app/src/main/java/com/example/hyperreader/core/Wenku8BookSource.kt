@@ -57,14 +57,16 @@ import kotlinx.coroutines.withContext
  * 3. 它匿名抓取 `search.php` / `articlelist.php` / `toplist.php` / `tags.php`——
  *    这些接口由站点控制登录，匿名抓取属于规避（AGENTS §4.2/§4.5.3）。
  *    用户**自己登录后**用本人会话访问 `search.php` / `toplist.php` / `tags.php`
- *    不属于规避，那条链路在 `core/Wenku8SearchProvider` 与 `ExploreRepository`
- *    里实现（带登录页识别与会话清理），不经过本类；`articlelist.php` 仍完全不碰。
+ *    不属于规避：搜索页在 `core/Wenku8SearchProvider`，探索页的榜单/标签行由本文件的
+ *    `Wenku8ExplorePageProvider` 委托 `ExploreRepository.Wenku8DataSource` 实现
+ *    （同样带登录页识别与会话清理）；`articlelist.php` 仍完全不碰。
  *
  * 因此这里只借用上游的**体系**（书源契约、探索页/搜索提供者模型），取数一律走：
  * - [Wenku8HttpClient]：全局 1 秒限流 + 429 `Retry-After` 退避 + 重定向复校验；
  * - [Wenku8SessionStore]：用户**自己**登录后的会话 Cookie（Keystore 加密），无会话时按匿名取公开页；
- * - 端点只用 AGENTS §4.2 的匿名白名单：`articleinfo.php`、`/novel/{cat}/{id}/index.htm`、
- *   章节页、`/zt/sugoi/{year}.php`、`/zt/booklist/{yyyyMM}.php`。
+ * - 匿名端点只用 AGENTS §4.2 的白名单：`articleinfo.php`、`/novel/{cat}/{id}/index.htm`、
+ *   章节页、`/zt/sugoi/{year}.php`、`/zt/booklist/{yyyyMM}.php`；
+ *   登录后的 `toplist.php` / `tags.php` 只在探索页按用户会话访问。
  */
 class Wenku8BookSource(
     private val http: Wenku8HttpClient,
@@ -81,6 +83,10 @@ class Wenku8BookSource(
      * 避免书源反向依赖上层；缺省为空实现（搜索退化为无结果）。
      */
     private val catalogSearch: suspend (String, String) -> List<SearchBook> = { _, _ -> emptyList() },
+    /** 本地标签 → 书目；未登录时分类页的兜底。 */
+    private val tagLookup: suspend (String) -> List<SearchBook> = { emptyList() },
+    /** 本地索引里的标签名；分类页在未登录时的行来源。 */
+    private val tagList: () -> List<String> = { emptyList() },
 ) : WebBookDataSource {
 
     override val id: Identifier = Identifier(NAMESPACE, "Wenku8")
@@ -241,7 +247,13 @@ class Wenku8BookSource(
      * 两条入口共用同一份 [ExploreFeed] 定义和同一个无会话 [ExplorePublicSource]，
      * 因此 App 内探索页与 LNR 默认布局不会各自请求一套数据。
      */
-    private val exploreProvider = Wenku8ExplorePageProvider(publicSource)
+    private val exploreProvider = Wenku8ExplorePageProvider(
+        public = publicSource,
+        session = session,
+        sessionSource = Wenku8DataSource(http, session),
+        tagLookup = tagLookup,
+        tagList = tagList,
+    )
 
     override val explorePageProvider: ExplorePageProvider = exploreProvider
 
@@ -327,39 +339,87 @@ class Wenku8BookSource(
 }
 
 /**
- * 探索页：只挂**匿名可访问**的公开榜单（AGENTS §4.2 白名单内的 `/zt/` 页）。
+ * 探索页提供者：三个标签页（首页 / 全部 / 分类）与按行取数。
  *
- * 信息架构与 `ExploreFeed` 一致：两个分区（年度精选 / 月度新书），每个分区
- * 按年/月拆成多行。这里同时实现 [ExploreSectionSource]，供 App 自己的探索页
- * 逐行取数；LNR 默认布局则按分区注册 tap page，在 `getRowsFlow()` 里逐行 emit。
- *
- * 上游的探索页用 `articlelist.php` / `toplist.php` / `tags.php`；本提供者不碰它们
- * （`articlelist.php` 全工程不用；`toplist.php` / `tags.php` 由用户登录后在
- * `ExploreRepository` 的会话链路里抓，见 AGENTS §4.5.2）。
+ * 公开年/月榜走无会话的 [public]；`toplist.php` / `tags.php` 走用户自己的会话；
+ * 未登录时分类页用本地索引兜底，首页用公开年榜兜底。这里同时实现
+ * [ExploreSectionSource]，供 App 自己的探索页逐行取数；LNR 默认布局按标签页注册
+ * tap page，复用同一套行定义与取数逻辑。
  */
 private class Wenku8ExplorePageProvider(
-    private val source: ExploreSectionSource,
+    private val public: ExplorePublicSource,
+    private val session: SessionGate,
+    private val sessionSource: Wenku8DataSource,
+    private val tagLookup: suspend (String) -> List<SearchBook>,
+    private val tagList: () -> List<String>,
 ) : AbstractDefaultExplorePageProvider(), ExploreSectionSource {
 
     private val definitions = ExploreFeed.sections()
+    private val cachedHomeRows = mutableListOf<ExploreFeedRow>()
+    private val homeBooks = mutableMapOf<String, List<SearchBook>>()
 
     init {
         definitions.forEach { section ->
-            registerTapPage(section.id, Wenku8SectionTapPage(section, source))
+            registerTapPage(section.id, Wenku8SectionTapPage(section, this))
         }
     }
 
     override fun sections(): List<ExploreSection> = definitions
 
-    override suspend fun loadRow(row: ExploreFeedRow): List<SearchBook> = source.loadRow(row)
+    override suspend fun loadRow(row: ExploreFeedRow): List<SearchBook> = loadRowPage(row).books
+
+    override suspend fun homeRows(): List<ExploreFeedRow> {
+        val blocks = public.loadHomeBlocks()
+        cachedHomeRows.clear()
+        homeBooks.clear()
+        blocks.take(3).forEachIndexed { index, block ->
+            val row = ExploreFeedRow(
+                id = "home-$index",
+                title = block.title,
+                url = Wenku8Urls.HOME,
+                kind = ExploreRowKind.HOME,
+                homeIndex = index,
+            )
+            cachedHomeRows += row
+            homeBooks[row.id] = block.books
+        }
+        return cachedHomeRows.toList()
+    }
+
+    override suspend fun tagNames(): List<String> {
+        // 官方标签（登录后）在前、本地索引标签在后；未登录时 officialTags() 直接返回空。
+        val official = try {
+            sessionSource.officialTags()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        return (official + tagList()).map(String::trim).filter(String::isNotEmpty).distinct()
+    }
+
+    override suspend fun loadRowPage(row: ExploreFeedRow, page: Int): ExploreRowPage {
+        require(page >= 1) { "探索页页码必须从 1 开始。" }
+        return when (row.kind) {
+            ExploreRowKind.HOME ->
+                ExploreRowPage(if (page == 1) homeBooks[row.id].orEmpty() else emptyList())
+            ExploreRowKind.PUBLIC ->
+                ExploreRowPage(if (page == 1) public.loadRow(row) else emptyList())
+            ExploreRowKind.TOP_LIST -> sessionSource.topList(row.sort, page)
+            ExploreRowKind.TAG -> when {
+                page > 1 && !session.hasSession() -> ExploreRowPage(emptyList())
+                session.hasSession() -> sessionSource.tagPage(row.tag, page)
+                else -> ExploreRowPage(tagLookup(row.tag))
+            }
+        }
+    }
 }
 
 /**
- * 单个分区（年度精选 / 月度新书）：逐行抓公开榜，并把已到达的行依次 emit。
+ * 单个标签页（首页 / 全部 / 分类）的 LNR 适配层：逐行抓取并依次 emit。
  *
- * 每行对应一个 `ExploreBooksRow`，行标题是「2026 年度」「2026 年 11 月」，
- * 不再把五年/三月合并成一行。解析走 [Wenku8Parser.parsePublicCards] 的公开链路，
- * 不会把页眉登录表单误判成登录墙。
+ * 首页与分类的行不是静态的，因此实际行定义在发射时从提供者取；全部页直接用
+ * 静态定义。每行对应一个 `ExploreBooksRow`，先到的行先显示，不会被后面的行阻塞。
  */
 private class Wenku8SectionTapPage(
     private val section: ExploreSection,
@@ -369,16 +429,29 @@ private class Wenku8SectionTapPage(
     override val title: String = section.title
 
     override fun getRowsFlow(): Flow<List<ExploreBooksRow>> = flow {
-        val rows = mutableListOf<ExploreBooksRow>()
-        for (row in section.rows) {
+        val rows = when (section.id) {
+            ExploreFeed.TAB_HOME -> try {
+                source.homeRows().ifEmpty { ExploreFeed.homeFallbackRows() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // 与 App 内探索页一致：主页不可用（403/登录墙）时回落到公开年度榜，
+                // 不能让首页整页失败。
+                ExploreFeed.homeFallbackRows()
+            }
+            ExploreFeed.TAB_TAGS -> ExploreFeed.tagRows(source.tagNames())
+            else -> section.rows
+        }
+        val emitted = mutableListOf<ExploreBooksRow>()
+        for (row in rows) {
             val books = try {
-                source.loadRow(row)
+                source.loadRowPage(row, page = 1).books
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
                 emptyList()
             }
-            rows += ExploreBooksRow(
+            emitted += ExploreBooksRow(
                 title = row.title,
                 bookList = books.map {
                     ExploreDisplayBook(
@@ -389,7 +462,7 @@ private class Wenku8SectionTapPage(
                     )
                 },
             )
-            emit(rows.toList())
+            emit(emitted.toList())
         }
     }.flowOn(Dispatchers.IO)
 }

@@ -25,6 +25,12 @@ object Wenku8Parser {
         val hasNextPage: Boolean,
     )
 
+    /** 站点主页 `#centers` 的一个推荐块。 */
+    data class HomeBlock(
+        val title: String,
+        val books: List<SearchBook>,
+    )
+
     fun looksLikeChallenge(html: String): Boolean = Regex("<title[^>]*>\\s*(Just a moment|Attention Required)|Checking your browser|cf-chl-|__cf_chl", RegexOption.IGNORE_CASE).containsMatchIn(html.take(20_000))
 
     /**
@@ -322,7 +328,11 @@ object Wenku8Parser {
                 ?: Regex("[?&]id=(\\d+)", RegexOption.IGNORE_CASE).find(href)?.groupValues?.get(1)
                 ?: continue
             if (id in seen) continue
-            val container = anchor.parents().firstOrNull { it.tagName() in setOf("tr", "li", "div") } ?: anchor.parent() ?: continue
+            val container = anchor.parents().take(6).firstOrNull { element ->
+                element.tagName() in setOf("tr", "li", "div") &&
+                    element.select("a[href*=/book/]").size == 1 &&
+                    (element.text().contains("作者") || element.text().contains("字数") || element.text().contains("状态"))
+            } ?: anchor.parents().firstOrNull { it.tagName() in setOf("tr", "li", "div") } ?: anchor.parent() ?: continue
             val raw = cleanInline(container.text())
             val title = cleanInline(anchor.text()).ifBlank { cleanInline(container.selectFirst("a[href*=/book/]")?.text()) }.ifBlank { continue }
             // 标题取到后才占位：tags.php / toplist.php 的卡片先出现无文字的封面链接，
@@ -345,6 +355,108 @@ object Wenku8Parser {
             )
         }
         return results
+    }
+
+    /**
+     * 解析站点主页的 `#centers` 推荐块（LNR `Wenku8HomeExploreTapPage`）。
+     *
+     * 每个块的结构是 `div.blocktitle` + `div.blockcontent > div > div`；卡片里
+     * 第一个链接是封面、第三个链接是书名。只取前 3 块，与 LNR 首页一致。
+     * 登录页由调用方按最终 URL 判断，这里只识别 Cloudflare 挑战页。
+     */
+    fun parseHomeBlocks(html: String, finalUrl: String): List<HomeBlock> {
+        if (looksLikeChallenge(html)) throw Wenku8Exception("源站要求浏览器验证。", "UPSTREAM_CHALLENGE")
+        val document = Jsoup.parse(html, finalUrl)
+        val blocks = document.select("#centers > div").filter { it.selectFirst("div.blocktitle") != null }
+        return blocks.mapNotNull { block ->
+            val title = cleanInline(block.selectFirst("div.blocktitle")?.text())
+                .substringBefore("(")
+                .substringBefore("（")
+                .trim()
+            val books = block.select("div.blockcontent > div > div").mapNotNull { card ->
+                val anchor = card.selectFirst("a[href*=/book/]") ?: return@mapNotNull null
+                val id = Regex("/book/(\\d+)\\.htm", RegexOption.IGNORE_CASE)
+                    .find(anchor.attr("href"))?.groupValues?.get(1) ?: return@mapNotNull null
+                val titleAnchor = card.selectFirst("a:nth-child(3)")
+                    ?: card.select("a[href*=/book/]").lastOrNull()
+                val bookTitle = cleanInline(titleAnchor?.text())
+                    .substringBefore("(")
+                    .substringBefore("（")
+                    .trim()
+                val cover = card.selectFirst("img[src]")
+                    ?.let { Wenku8Url.normalizeImage(it.attr("src"), finalUrl) }
+                SearchBook(
+                    id = id,
+                    title = bookTitle.ifBlank { "书籍 $id" },
+                    coverUrl = cover,
+                    sourceUrl = Wenku8Urls.book(id),
+                )
+            }.distinctBy { it.id }
+            if (title.isBlank() || books.isEmpty()) null else HomeBlock(title, books)
+        }.take(3)
+    }
+
+    /**
+     * 解析 `toplist.php` 的榜单页。
+     *
+     * 结构与 `tags.php` 类似但选择器不同：`#content table.grid tr` 的每个 `td` 里
+     * 左边是封面、右边是书名/作者/分类/状态/字数。解析不到时回退到通用卡片解析，
+     * 保证站点改版时至少还能拿到书名与链接。
+     */
+    fun parseTopListPage(
+        html: String,
+        finalUrl: String,
+        requestedPage: Int = 1,
+    ): SearchPageData {
+        require(requestedPage >= 1) { "榜单页码必须从 1 开始。" }
+        if (looksLikeChallenge(html)) throw Wenku8Exception("源站要求浏览器验证。", "UPSTREAM_CHALLENGE")
+        if (looksLikeLoginPage(html)) throw Wenku8Exception("查看榜单需要登录轻小说文库。", "AUTH_REQUIRED")
+        val document = Jsoup.parse(html, finalUrl)
+        val books = mutableListOf<SearchBook>()
+        val seen = mutableSetOf<String>()
+        for (row in document.select("#content table.grid tr")) {
+            val coverAnchor = row.selectFirst("div > div:nth-child(1) > a[href*=/book/]") ?: continue
+            val id = Regex("/book/(\\d+)\\.htm", RegexOption.IGNORE_CASE)
+                .find(coverAnchor.attr("href"))?.groupValues?.get(1) ?: continue
+            if (!seen.add(id)) continue
+            val info = row.selectFirst("div > div:nth-child(2)")
+            val raw = cleanInline(info?.text().orEmpty())
+            val titleAnchor = info?.selectFirst("b > a[href*=/book/]")
+                ?: info?.selectFirst("a[href*=/book/]")
+                ?: coverAnchor
+            val title = cleanInline(titleAnchor.text())
+                .substringBefore("(")
+                .substringBefore("（")
+                .trim()
+                .ifBlank { "书籍 $id" }
+            val cover = row.selectFirst("div > div:nth-child(1) img[src]")
+                ?.let { Wenku8Url.normalizeImage(it.attr("src"), finalUrl) }
+            val wordCount = Regex("(?:字数|全文长度)\\s*[：:]\\s*([\\d,，]+)\\s*(K|k|字)?")
+                .find(raw)?.let { match ->
+                    val value = match.groupValues[1].replace(",", "").replace("，", "").toLongOrNull()
+                    if (value == null) null else if (match.groupValues[2].equals("k", ignoreCase = true)) value * 1000 else value
+                }
+            books += SearchBook(
+                id = id,
+                title = title,
+                author = Regex("作者\\s*[：:]\\s*([^\\s/]+)").find(raw)?.groupValues?.get(1).orEmpty(),
+                category = Regex("分类\\s*[：:]\\s*([^\\s/]+)").find(raw)?.groupValues?.get(1).orEmpty(),
+                status = Regex("状态\\s*[：:]\\s*([^\\s/]+)").find(raw)?.groupValues?.get(1).orEmpty(),
+                updatedAt = Regex("(?:更新|最后更新)\\s*[：:]\\s*(\\d{4}-\\d{2}-\\d{2})").find(raw)?.groupValues?.get(1).orEmpty(),
+                wordCount = wordCount,
+                coverUrl = cover,
+                latestChapter = Regex("最新章节\\s*[：:]\\s*(.+)").find(raw)?.groupValues?.get(1).orEmpty(),
+                sourceUrl = Wenku8Urls.book(id),
+            )
+        }
+        val effective = if (books.isNotEmpty()) books else parseBookCards(html, finalUrl)
+        val pageCount = parsePageCount(html)
+        val hasNext = pageCount?.let { requestedPage < it }
+            ?: document.select("a[href]").any { anchor ->
+                anchor.text().contains("下一页") ||
+                    Regex("[?&]page=${requestedPage + 1}(\\D|$)").containsMatchIn(anchor.attr("href"))
+            }
+        return SearchPageData(effective, requestedPage, pageCount, hasNext)
     }
 
     /**

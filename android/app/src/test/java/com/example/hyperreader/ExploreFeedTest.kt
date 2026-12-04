@@ -12,56 +12,70 @@ import org.junit.Test
 /**
  * 探索分区定义与卡片合并的回归基线。
  *
- * 信息架构（0.19.0 全量重构）：年度精选与月度新书两个分区**同屏**展示，
- * 每行是一个独立榜单。公开榜只有 ID，卡片来自本地索引或逐本补全；
- * 补全顺序若按到达顺序追加，榜单排名会被打乱。这里锁定
+ * 信息架构（LNR 复刻）：首页 / 全部 / 分类三个标签页；
+ * 「全部」由公开年/月榜与登录后的 toplist 榜单组成。公开榜只有 ID，卡片来自
+ * 本地索引或逐本补全；补全顺序若按到达顺序追加，榜单排名会被打乱。这里锁定
  * 「按榜单 ID 顺序合并、本地字段优先、逐本补全去重」。
  */
 class ExploreFeedTest {
 
     @Test
-    fun sectionsCoverAnnualThenMonthlyInDisplayOrder() {
+    fun sectionsExposeThreeLnrTabs() {
         val sections = ExploreFeed.sections(YearMonth.of(2026, 11))
 
-        assertEquals("探索页固定两个分区", 2, sections.size)
-        assertEquals(ExploreFeed.SECTION_ANNUAL, sections[0].id)
-        assertEquals("年度精选", sections[0].title)
-        assertEquals(ExploreFeed.SECTION_MONTHLY, sections[1].id)
-        assertEquals("月度新书", sections[1].title)
+        assertEquals("探索页固定三个标签页", 3, sections.size)
+        assertEquals(listOf(ExploreFeed.TAB_HOME, ExploreFeed.TAB_ALL, ExploreFeed.TAB_TAGS), sections.map { it.id })
+        assertEquals(listOf("首页", "全部", "分类"), sections.map { it.title })
+        assertTrue("首页行由站点主页动态替换", sections[0].rows.isEmpty())
+        assertTrue("分类行由标签列表动态替换", sections[2].rows.isEmpty())
+    }
+
+    @Test
+    fun allTabOrdersAnnualThenMonthlyThenTopList() {
+        val rows = ExploreFeed.allRows(YearMonth.of(2026, 11))
 
         assertEquals(
             listOf("sugoi-2026", "sugoi-2025", "sugoi-2024", "sugoi-2023", "sugoi-2022"),
-            sections[0].rows.map { it.id },
+            rows.take(5).map { it.id },
         )
         assertEquals(
-            "行标题不带分区名（分区名由分组标题给一次）",
+            "行标题不带「年度精选」前缀（分区名由页面给一次）",
             listOf("2026 年度", "2025 年度", "2024 年度", "2023 年度", "2022 年度"),
-            sections[0].rows.map { it.title },
+            rows.take(5).map { it.title },
         )
-
         assertEquals(
             listOf("booklist-202611", "booklist-202610", "booklist-202609"),
-            sections[1].rows.map { it.id },
+            rows.drop(5).take(3).map { it.id },
         )
         assertEquals(
-            listOf("2026 年 11 月", "2026 年 10 月", "2026 年 9 月"),
-            sections[1].rows.map { it.title },
+            listOf("top-allvisit", "top-anime", "top-lastupdate", "top-postdate"),
+            rows.drop(8).map { it.id },
         )
-        assertTrue(sections[0].rows.all { it.url.endsWith(".php") })
-        assertTrue(sections[1].rows.first().url.endsWith("202611.php"))
+        assertTrue(rows.take(8).all { it.expandable && !it.requiresSession })
+        assertTrue("榜单行需要会话，未登录时由 UI 隐藏而不是弹登录墙", rows.drop(8).all { it.requiresSession })
     }
 
     @Test
     fun monthlySectionCrossesYearBoundary() {
-        val sections = ExploreFeed.sections(YearMonth.of(2026, 1))
+        val rows = ExploreFeed.monthlyRows(YearMonth.of(2026, 1))
         assertEquals(
             listOf("2026 年 1 月", "2025 年 12 月", "2025 年 11 月"),
-            sections[1].rows.map { it.title },
+            rows.map { it.title },
         )
         assertEquals(
             listOf("booklist-202601", "booklist-202512", "booklist-202511"),
-            sections[1].rows.map { it.id },
+            rows.map { it.id },
         )
+    }
+
+    @Test
+    fun tagRowsAreTrimmedDistinctAndCapped() {
+        val tags = (0 until 60).map { "标签$it" } + listOf(" 标签1 ", "")
+        val rows = ExploreFeed.tagRows(tags)
+
+        assertEquals(ExploreFeed.TAG_ROW_LIMIT, rows.size)
+        assertEquals("标签1", rows[1].title)
+        assertTrue(rows.all { it.kind == com.example.hyperreader.core.ExploreRowKind.TAG })
     }
 
     @Test

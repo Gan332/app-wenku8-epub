@@ -2,8 +2,11 @@ package com.example.hyperreader
 
 import com.example.hyperreader.core.ExploreBookDetail
 import com.example.hyperreader.core.ExploreBookSeed
+import com.example.hyperreader.core.ExploreFeed
+import com.example.hyperreader.core.ExploreRowKind
 import com.example.hyperreader.model.Book
 import com.example.hyperreader.model.SearchBook
+import com.example.hyperreader.ui.ExploreExpandedFilter
 import com.example.hyperreader.ui.ExploreState
 import com.example.hyperreader.ui.StudioUiState
 import com.example.hyperreader.ui.StudioViewModel
@@ -18,7 +21,7 @@ import org.junit.Test
 /**
  * 探索页状态迁移的回归基线。
  *
- * 0.19.0 全量重构后，探索页是两个分区、八行同屏：每行独立请求、独立失败。
+ * LNR 复刻后，探索页是三个标签页：每行独立请求、独立失败，登录墙行在匿名时隐藏。
  * 这些规则此前散落在 ViewModel 的协程块里：刷新时旧响应后到、标签请求乱序、
  * 登录态切换都可能让旧数据落回页面。纯函数测试把「什么响应能写哪一行」
  * 钉死，网络层无关。
@@ -26,46 +29,45 @@ import org.junit.Test
 class ExploreStateTest {
 
     private val reference = YearMonth.of(2026, 11)
-    private val annual2026 = ExploreState.initialSections(reference)[0].rows[0].row
-    private val annual2025 = ExploreState.initialSections(reference)[0].rows[1].row
-    private val monthly202611 = ExploreState.initialSections(reference)[1].rows[0].row
+    private val allRows = ExploreState.initialSections(reference)
+        .first { it.section.id == ExploreFeed.TAB_ALL }
+        .rows
+    private val annual2026 = allRows.first { it.row.id == "sugoi-2026" }.row
+    private val annual2025 = allRows.first { it.row.id == "sugoi-2025" }.row
+    private val monthly202611 = allRows.first { it.row.id == "booklist-202611" }.row
 
     @Test
-    fun initialSectionsExposeRealRowTitlesAndStartBusy() {
+    fun initialSectionsExposeThreeLnrTabs() {
         val sections = ExploreState.initialSections(reference)
 
-        assertEquals(2, sections.size)
-        assertEquals("年度精选", sections[0].section.title)
-        assertEquals("月度新书", sections[1].section.title)
-        assertEquals(8, sections.sumOf { it.rows.size })
-        assertTrue("首帧先占位，避免每行先闪一帧空态", sections.flatMap { it.rows }.all { it.busy })
+        assertEquals(3, sections.size)
+        assertEquals(listOf("首页", "全部", "分类"), sections.map { it.section.title })
+        assertEquals(0, sections[0].rows.size)
+        assertEquals(12, sections[1].rows.size)
+        assertEquals(0, sections[2].rows.size)
+        assertTrue("首帧不预加载，进入标签页后才请求", sections.flatMap { it.rows }.none { it.busy })
         assertTrue(sections.flatMap { it.rows }.all { it.books.isEmpty() })
-        assertEquals("2026 年度", sections[0].rows[0].row.title)
-        assertEquals("2026 年 11 月", sections[1].rows[0].row.title)
+        assertEquals("2026 年度", sections[1].rows[0].row.title)
+        assertEquals("2026 年 11 月", sections[1].rows[5].row.title)
     }
 
     @Test
-    fun beginClearsPreviousCardsAndAllocatesANewRequestId() {
+    fun beginTabClearsPreviousCardsAndAllocatesANewRequestId() {
         val previous = loadedState()
-        val started = ExploreState.begin(previous)
+        val started = ExploreState.beginTab(previous, ExploreFeed.TAB_ALL)
 
         assertEquals(1L, started.exploreRequestId)
-        assertTrue(started.exploreLoadedOnce)
+        assertEquals(ExploreFeed.TAB_ALL, started.selectedExploreTabId)
         assertNull(started.exploreMessage)
         assertFalse(started.exploreRefreshing)
-        assertTrue("新一轮开始时所有行同时进入加载态", started.exploreSections.flatMap { it.rows }.all { it.busy })
-        assertTrue("非刷新模式清空旧卡片", started.exploreSections.flatMap { it.rows }.all { it.books.isEmpty() })
-        assertEquals(
-            "分区结构不因重载而重建",
-            previous.exploreSections.map { it.section.id },
-            started.exploreSections.map { it.section.id },
-        )
+        assertTrue("新一轮开始时当前标签页所有行同时进入加载态", started.exploreSections[1].rows.all { it.busy })
+        assertTrue("非刷新模式清空旧卡片", started.exploreSections[1].rows.all { it.books.isEmpty() })
     }
 
     @Test
     fun pullToRefreshKeepsCardsAndSpinsOnlyTheIndicator() {
         val loaded = loadedState()
-        val refreshing = ExploreState.begin(loaded, refreshing = true)
+        val refreshing = ExploreState.beginTab(loaded, ExploreFeed.TAB_ALL, refreshing = true)
 
         assertTrue(refreshing.exploreRefreshing)
         assertEquals(1L, refreshing.exploreRequestId)
@@ -74,12 +76,12 @@ class ExploreStateTest {
             listOf("2026"),
             row(refreshing, annual2026.id).books.map { it.id },
         )
-        assertTrue(refreshing.exploreSections.flatMap { it.rows }.all { it.busy })
+        assertTrue(refreshing.exploreSections[1].rows.all { it.busy })
     }
 
     @Test
     fun rowLoadedOnlyTouchesItsOwnRow() {
-        val started = ExploreState.begin(loadedState())
+        val started = ExploreState.beginTab(loadedState(), ExploreFeed.TAB_ALL)
         val loaded = ExploreState.rowLoaded(
             started,
             rowId = annual2025.id,
@@ -96,7 +98,7 @@ class ExploreStateTest {
 
     @Test
     fun rowFailedDoesNotStopOtherRows() {
-        val started = ExploreState.begin(loadedState())
+        val started = ExploreState.beginTab(loadedState(), ExploreFeed.TAB_ALL)
         val failed = ExploreState.rowFailed(
             started,
             rowId = annual2026.id,
@@ -112,7 +114,7 @@ class ExploreStateTest {
 
     @Test
     fun staleRowResponsesCannotOverwriteANewerBatch() {
-        val current = ExploreState.begin(loadedState())
+        val current = ExploreState.beginTab(loadedState(), ExploreFeed.TAB_ALL)
         val staleId = current.exploreRequestId - 1
 
         assertSame(
@@ -130,7 +132,7 @@ class ExploreStateTest {
 
     @Test
     fun progressAdvancesOnFailuresAndLabelsThem() {
-        val current = ExploreState.begin(loadedState())
+        val current = ExploreState.beginTab(loadedState(), ExploreFeed.TAB_ALL)
 
         val first = ExploreState.progress(current, processed = 1, total = 3, requestId = 1, failures = 1)
         assertEquals("失败也计入已处理，不能停在 0/3", "正在补全 1/3（失败 1）…", first.exploreMessage)
@@ -141,13 +143,83 @@ class ExploreStateTest {
 
     @Test
     fun completedClearsEveryRowBusyStateAndShowsWarning() {
-        val current = ExploreState.begin(loadedState())
+        val current = ExploreState.beginTab(loadedState(), ExploreFeed.TAB_ALL)
         val completed = ExploreState.completed(current, requestId = 1, warning = "补全失败")
 
         assertFalse(completed.exploreRefreshing)
         assertEquals("补全失败", completed.exploreMessage)
         assertTrue(completed.exploreSections.flatMap { it.rows }.none { it.busy })
-        assertTrue(completed.exploreLoadedOnce)
+    }
+
+    @Test
+    fun anonymousHidesSessionRowsButKeepsPublicRows() {
+        val anonymous = baseState()
+        val all = anonymous.exploreSections.first { it.section.id == ExploreFeed.TAB_ALL }
+        assertEquals("未登录只显示公开年/月榜", 8, ExploreState.visibleRows(anonymous, all).size)
+        assertTrue(ExploreState.visibleRows(anonymous, all).none { it.row.requiresSession })
+
+        val signedIn = anonymous.copy(loggedIn = true)
+        assertEquals(12, ExploreState.visibleRows(signedIn, all).size)
+    }
+
+    @Test
+    fun publicExpandedPageUsesSeedWithoutPaging() {
+        val row = allRows.first { it.row.kind == ExploreRowKind.PUBLIC }.row
+        val state = ExploreState.beginExpanded(baseState(), row, listOf(book("1"), book("2")))
+        val expanded = state.exploreExpanded!!
+
+        assertFalse(expanded.loading)
+        assertEquals(1, expanded.page)
+        assertFalse(expanded.hasNext)
+        assertEquals(listOf("1", "2"), expanded.books.map { it.id })
+    }
+
+    @Test
+    fun topListExpandedPageAppendsAndIgnoresStaleResponses() {
+        val row = allRows.first { it.row.requiresSession }.row
+        val opened = ExploreState.beginExpanded(baseState(), row, listOf(book("seed")))
+        val expanded = opened.exploreExpanded!!
+        assertTrue(expanded.loading)
+        assertEquals(0, expanded.page)
+        assertTrue(expanded.hasNext)
+
+        val loading = ExploreState.expandedLoading(opened, expanded.requestId)
+        val page1 = ExploreState.expandedLoaded(
+            loading,
+            expanded.requestId,
+            page = 1,
+            books = listOf(book("1")),
+            hasNext = true,
+        )
+        assertEquals(listOf("seed", "1"), page1.exploreExpanded!!.books.map { it.id })
+
+        val page2 = ExploreState.expandedLoaded(
+            page1,
+            expanded.requestId,
+            page = 2,
+            books = listOf(book("2"), book("1")),
+            hasNext = false,
+        )
+        assertEquals(listOf("seed", "1", "2"), page2.exploreExpanded!!.books.map { it.id })
+        assertFalse(page2.exploreExpanded!!.hasNext)
+
+        assertSame(
+            page2,
+            ExploreState.expandedLoaded(page2, expanded.requestId - 1, 3, listOf(book("late")), false),
+        )
+    }
+
+    @Test
+    fun expandedFiltersApplyLocally() {
+        val books = listOf(
+            book("1").copy(status = "连载中", wordCount = 50_000),
+            book("2").copy(status = "已完结", wordCount = 150_000),
+            book("3").copy(status = "已完结", wordCount = 350_000),
+        )
+        assertEquals(3, ExploreState.filterExpandedBooks(books, ExploreExpandedFilter.ALL).size)
+        assertEquals(listOf("2", "3"), ExploreState.filterExpandedBooks(books, ExploreExpandedFilter.COMPLETED).map { it.id })
+        assertEquals(listOf("2", "3"), ExploreState.filterExpandedBooks(books, ExploreExpandedFilter.LONG).map { it.id })
+        assertEquals(listOf("3"), ExploreState.filterExpandedBooks(books, ExploreExpandedFilter.VERY_LONG).map { it.id })
     }
 
     @Test
@@ -270,7 +342,6 @@ class ExploreStateTest {
     fun signingInOrOutClearsCardsButKeepsSectionStructure() {
         val sessionContent = loadedState().copy(
             loggedIn = true,
-            exploreLoadedOnce = true,
             exploreMessage = "正在补全 1/3…",
             activeTag = "恋爱",
             tagResults = listOf(book("tag")),
@@ -282,10 +353,9 @@ class ExploreStateTest {
         val signedIn = ExploreState.signedIn(sessionContent, exploreTags = listOf("恋爱", "校园", "奇幻"), requestId = 41)
         assertTrue(signedIn.loggedIn)
         assertEquals(41L, signedIn.exploreRequestId)
-        assertEquals("年度/月份与登录态无关，保留分区结构", 2, signedIn.exploreSections.size)
+        assertEquals("首页/全部/分类与登录态无关，保留标签页结构", 3, signedIn.exploreSections.size)
         assertTrue(signedIn.exploreSections.flatMap { it.rows }.all { it.books.isEmpty() })
         assertTrue(signedIn.exploreSections.flatMap { it.rows }.none { it.busy || it.loaded || it.failed })
-        assertFalse(signedIn.exploreLoadedOnce)
         assertNull(signedIn.exploreMessage)
         assertNull(signedIn.activeTag)
         assertTrue(signedIn.tagResults.isEmpty())
@@ -296,10 +366,10 @@ class ExploreStateTest {
         assertFalse(signedOut.loggedIn)
         assertEquals(42L, signedOut.exploreRequestId)
         assertTrue(signedOut.exploreSections.flatMap { it.rows }.all { it.books.isEmpty() })
-        assertFalse(signedOut.exploreLoadedOnce)
         assertNull(signedOut.activeTag)
         assertTrue(signedOut.tagResults.isEmpty())
         assertEquals(listOf("恋爱"), signedOut.exploreTags)
+        assertNull("登出后展开页也不能停留在登录墙内容上", signedOut.exploreExpanded)
     }
 
     @Test

@@ -12,6 +12,7 @@ import com.example.hyperreader.core.UpdateCheckOutcome
 import com.example.hyperreader.core.CatalogSearchField
 import com.example.hyperreader.core.ExploreCardCache
 import com.example.hyperreader.core.ExploreFeed
+import com.example.hyperreader.core.ExploreFeedRow
 import com.example.hyperreader.core.ExploreSectionSource
 import com.example.hyperreader.core.hasDisplayDetails
 import com.example.hyperreader.core.Wenku8Endpoint
@@ -253,15 +254,23 @@ data class StudioUiState(
     val bookshelfSort: com.example.hyperreader.settings.BookshelfSort = com.example.hyperreader.settings.BookshelfSort.RecentRead,
     val readingStats: ReadingStats = ReadingStats(),
     /**
-     * 探索页的分区结构（年度精选 / 月度新书）与每行状态。
+     * 探索页的三个标签页（首页 / 全部 / 分类）与每行状态。
      *
      * 结构与行定义来自 [ExploreFeed.sections]；ViewModel 初始化时写入首屏。
-     * 登录/登出只清卡片，不重建分区（年度/月份与登录态无关）。
+     * 登录/登出只清卡片，不重建标签页。
      */
     val exploreSections: List<ExploreSectionState> = emptyList(),
+    /** 当前选中的探索标签页（[ExploreFeed.TAB_HOME] / [ExploreFeed.TAB_ALL] / [ExploreFeed.TAB_TAGS]）。 */
+    val selectedExploreTabId: String = ExploreFeed.TAB_HOME,
     /** 下拉刷新/首次加载的指示器状态；后台逐本补全不算刷新。 */
     val exploreRefreshing: Boolean = false,
     val exploreMessage: String? = null,
+    /** 全屏展开页；null 表示未打开。 */
+    val exploreExpanded: ExploreExpandedState? = null,
+    /** 展开页的单调请求序号；关闭再打开也不回退，旧响应无法匹配新页面。 */
+    val exploreExpandedRequestId: Long = 0,
+    /** 展开页的本地筛选（全部 / 已完结 / 字数）。 */
+    val exploreExpandedFilter: ExploreExpandedFilter = ExploreExpandedFilter.ALL,
     val catalogSize: Int = 0,
     /**
      * 标签区展示的标签：官方标签（登录后从 `tags.php` 拉取，见 §4.5.2）在前，
@@ -276,12 +285,6 @@ data class StudioUiState(
     val tagMessage: String? = null,
     /** 标签服务端补齐是否仍在进行（本地结果已有时用于区分“空”与“加载中”）。 */
     val tagBusy: Boolean = false,
-    /**
-     * 探索页是否已经触发过自动加载。
-     *
-     * 切回 tab 时不再重复请求；下拉刷新/切换榜单仍可显式重抓。
-     */
-    val exploreLoadedOnce: Boolean = false,
     val catalogLoading: Boolean = false,
     val catalogProgress: Pair<Int, Int>? = null,
     val catalogUpdatedAt: Long = 0L,
@@ -594,6 +597,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             UpTarget.NONE -> Unit
             UpTarget.CLOSE_AUTHOR -> closeAuthorWorks()
             UpTarget.CLOSE_DETAIL -> closeExploreDetail()
+            UpTarget.CLOSE_EXPANDED -> closeExploreExpanded()
             UpTarget.CLOSE_HISTORY -> setShowJobHistory(false)
             UpTarget.CLOSE_SEARCH -> closeSearchPage()
             UpTarget.CLOSE_BOOKMARKS -> closeBookmarkCenter()
@@ -607,159 +611,318 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * 探索页：两个**匿名公开**分区（年度精选 + 月度新书）同屏展示，每行独立取数。
+     * 探索页（LNR 复刻）：三个标签页 **首页 / 全部 / 分类**。
      *
-     * 0.19.0 全量重构后不再有 TabRow / 全屏展开页：年度精选取当前年往前 5 年，
-     * 月度新书取当前月往前 3 月，全部走无会话公开链路；`toplist.php` 与
-     * `articlelist.php` 都不在探索页使用。
+     * 首页抓站点主页的 `#centers` 推荐块，未登录/失败时回落到公开年度榜前三行；
+     * 全部页是公开年/月榜 + 登录后的 toplist 榜单；分类页是官方/本地标签行。
+     * 没有任何全局登录墙：需要会话的行在未登录时直接隐藏，而不是弹登录页。
      */
     fun ensureExploreLoaded() {
-        if (state.value.exploreLoadedOnce) return
-        loadExplore()
+        val current = state.value
+        val section = ExploreState.selectedSection(current) ?: return
+        if (section.loaded || section.busy) return
+        loadExploreTab(current.selectedExploreTabId)
     }
 
-    /** 下拉刷新：保留已显示卡片，重新抓取所有行并按轮次继续补全。 */
-    fun refreshExplore() = loadExplore(refreshing = true)
+    /** 切换标签页；首次进入时按需加载。 */
+    fun selectExploreTab(tabId: String) {
+        val current = state.value
+        val target = current.exploreSections.firstOrNull { it.section.id == tabId } ?: return
+        if (current.selectedExploreTabId != tabId) {
+            mutable.update { it.copy(selectedExploreTabId = tabId) }
+        }
+        if (!target.loaded && !target.busy) loadExploreTab(tabId)
+    }
 
-    /**
-     * 抓取全部公开榜行，再按全局预算逐本补全缺失的作者/封面。
-     *
-     * 分两阶段是刻意的：
-     * 1. **页面阶段**：逐行请求 8 个公开榜，每行返回就立即落地，后面的行不会阻塞前面的行；
-     * 2. **卡片阶段**：所有行都拿到 ID 后，用 [EXPLORE_AUTO_FETCH_LIMIT] 的**全局**预算
-     *    逐本补 `articleinfo.php`，每补一本就刷新包含它的行。
-     *
-     * 全局限流是 1 秒/请求，并发只会排队；这里保持串行，把失败阈值 [EXPLORE_PUBLIC_FAILURE_STREAK]
-     * 也做成全局的，避免一条被 Cloudflare 拦截的链路把 20 次请求全部撞完。
-     */
-    fun loadExplore(refreshing: Boolean = false) {
-        // 序号由 ExploreState.begin 统一分配（只依赖 state，不依赖协程外计数器）。
-        // 这样登录/登出先清状态、随后立即重载时，新请求不会被自己的序号判成旧响应。
+    /** 下拉刷新：只重抓当前标签页，保留已显示卡片。 */
+    fun refreshExplore() = loadExploreTab(state.value.selectedExploreTabId, refreshing = true)
+
+    /** 登录/登出/验证完成后的重载入口。 */
+    fun loadExplore(refreshing: Boolean = false) =
+        loadExploreTab(state.value.selectedExploreTabId, refreshing)
+
+    private fun loadExploreTab(tabId: String, refreshing: Boolean = false) {
+        // 序号由 ExploreState.beginTab 统一分配（只依赖 state，不依赖协程外计数器）。
         var requestId = 0L
         mutable.update {
-            ExploreState.begin(it, refreshing).also { next -> requestId = next.exploreRequestId }
+            ExploreState.beginTab(it, tabId, refreshing).also { next -> requestId = next.exploreRequestId }
         }
         viewModelScope.launch {
+            when (tabId) {
+                ExploreFeed.TAB_HOME -> loadHomeTab(requestId)
+                ExploreFeed.TAB_ALL -> loadAllTab(requestId)
+                ExploreFeed.TAB_TAGS -> loadTagsTab(requestId)
+            }
+        }
+    }
+
+    private suspend fun loadHomeTab(requestId: Long) {
+        val fetched = exploreCardCache.snapshot().toMutableMap()
+        // 主页走无会话公开链路；未登录或被 Cloudflare/登录墙拦截时用公开年度榜兜底，
+        // 不弹登录墙、不把首页错误显示成整页不可用。
+        val homeRows = catching { exploreSectionSource.homeRows() }.getOrNull().orEmpty()
+        val rows = homeRows.ifEmpty { ExploreFeed.homeFallbackRows() }
+        mutable.update { ExploreState.rowsReplaced(it, ExploreFeed.TAB_HOME, rows, requestId) }
+        if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
+        val rowStates = state.value.exploreSections
+            .firstOrNull { it.section.id == ExploreFeed.TAB_HOME }?.rows.orEmpty()
+        val (rowIds, rowFailures) = loadRowStates(rowStates, requestId, fetched)
+        finishTab(ExploreFeed.TAB_HOME, requestId, rowIds, rowFailures, fetched)
+    }
+
+    private suspend fun loadAllTab(requestId: Long) {
+        val loggedIn = app.sessionStore.hasSession()
+        // 登录墙行未登录时直接隐藏；行集合变化时替换定义（保留同 ID 行已有卡片）。
+        val expected = ExploreFeed.allRows().filter { loggedIn || !it.requiresSession }
+        val currentSection = state.value.exploreSections.firstOrNull { it.section.id == ExploreFeed.TAB_ALL }
+        if (currentSection?.rows?.map { it.row.id } != expected.map { it.id }) {
+            mutable.update { ExploreState.rowsReplaced(it, ExploreFeed.TAB_ALL, expected, requestId) }
+        }
+        if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
+        val fetched = exploreCardCache.snapshot().toMutableMap()
+        val rowStates = state.value.exploreSections
+            .firstOrNull { it.section.id == ExploreFeed.TAB_ALL }?.rows.orEmpty()
+        val (rowIds, rowFailures) = loadRowStates(rowStates, requestId, fetched)
+        finishTab(ExploreFeed.TAB_ALL, requestId, rowIds, rowFailures, fetched)
+    }
+
+    private suspend fun loadTagsTab(requestId: Long) {
+        // 分类页先保证官方标签已拉过（登录后）；失败不阻断本地标签行。
+        if (app.sessionStore.hasSession() && officialTags.isEmpty()) {
+            val request = ++officialTagsRequestId
+            val fetchedTags = catching { exploreRepository.officialTags() }.getOrNull().orEmpty()
+            if (fetchedTags.isNotEmpty() && request == officialTagsRequestId) {
+                officialTags = fetchedTags
+                mutable.update { it.copy(exploreTags = mergedTags(catalogRepository.tagList())) }
+            }
+        }
+        if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
+        if (state.value.exploreTags.isEmpty()) {
+            // 官方标签可能在上一次登录时已经拉到、随后登出清空了 exploreTags；
+            // 不能因为 officialTags 非空就跳过合并，否则重新登录后只剩本地标签。
+            mutable.update { it.copy(exploreTags = mergedTags(catalogRepository.tagList())) }
+        }
+        val rows = ExploreFeed.tagRows(state.value.exploreTags)
+        mutable.update { ExploreState.rowsReplaced(it, ExploreFeed.TAB_TAGS, rows, requestId) }
+        if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
+        if (rows.isEmpty()) {
+            mutable.update {
+                ExploreState.tabLoaded(
+                    it,
+                    ExploreFeed.TAB_TAGS,
+                    requestId,
+                )
+            }
+            return
+        }
+        val fetched = exploreCardCache.snapshot().toMutableMap()
+        val rowStates = state.value.exploreSections
+            .firstOrNull { it.section.id == ExploreFeed.TAB_TAGS }?.rows.orEmpty()
+        val (rowIds, rowFailures) = loadRowStates(rowStates, requestId, fetched)
+        finishTab(ExploreFeed.TAB_TAGS, requestId, rowIds, rowFailures, fetched)
+    }
+
+    /** 逐行取第 1 页；每行返回就立即落地，后面的行不会阻塞前面的行。 */
+    private suspend fun loadRowStates(
+        rows: List<ExploreRowState>,
+        requestId: Long,
+        fetched: MutableMap<String, SearchBook>,
+    ): Pair<LinkedHashMap<String, List<String>>, Int> {
+        val rowIds = linkedMapOf<String, List<String>>()
+        var rowFailures = 0
+        for (row in rows) {
+            if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) break
+            val result = catching { exploreSectionSource.loadRowPage(row.row, page = 1) }
+            val page = result.getOrNull()
+            if (page == null) {
+                rowFailures += 1
+                val error = result.exceptionOrNull()
+                val authRequired = (error as? Wenku8Exception)?.code == "AUTH_REQUIRED"
+                val message = if (isChallenge(error)) {
+                    "被 Cloudflare 拦截：${challengeHint()}"
+                } else {
+                    error?.message ?: "加载失败。"
+                }
+                mutable.update { ExploreState.rowFailed(it, row.row.id, message, requestId) }
+                // 会话过期时隐藏登录墙行（toplist/tags），而不是把登录页当成普通行错误；
+                // 公开链路被重定向到登录页时 state.loggedIn 仍为 false，不会触发重载循环。
+                if (authRequired && state.value.loggedIn) refreshSession()
+                continue
+            }
+            if (page.books.isEmpty()) {
+                // 空行不是失败：保留「这一栏暂时没有内容」的行内空态，
+                // 不把整页误报成榜单不可用。
+                mutable.update { ExploreState.rowLoaded(it, row.row.id, emptyList(), requestId) }
+                continue
+            }
+            page.books.forEach { card ->
+                if (card.hasDisplayDetails()) exploreCardCache.put(card)
+                val known = fetched[card.id]
+                // 榜单卡片常常只有标题；不能用它覆盖缓存里已补全的作者/封面。
+                if (known == null || (!known.hasDisplayDetails() && card.hasDisplayDetails())) {
+                    fetched[card.id] = card
+                }
+            }
+            val ids = page.books.map { it.id }.distinct()
+            rowIds[row.row.id] = ids
             val catalog = { id: String -> catalogRepository.get(id)?.toSearchBook() }
-            val fetched = exploreCardCache.snapshot().toMutableMap()
-            val rowIds = linkedMapOf<String, List<String>>()
-            var rowFailures = 0
+            val merged = ExploreFeed.mergeCards(ids, catalog, fetched)
+            mutable.update { ExploreState.rowLoaded(it, row.row.id, merged, requestId) }
+        }
+        return rowIds to rowFailures
+    }
 
-            val sections = state.value.exploreSections
-            for (section in sections) {
-                for (row in section.rows) {
-                    if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return@launch
-                    // 公开榜必须走无会话客户端：这里若回落到 app.bookSource 的共享客户端，
-                    // 已登录用户的 jieqiUserInfo / PHPSESSID 会被带进公开页请求。
-                    val result = catching { exploreSectionSource.loadRow(row.row) }
-                    val cards = result.getOrNull().orEmpty()
-                    if (result.isFailure) {
-                        rowFailures += 1
-                        mutable.update {
-                            ExploreState.rowFailed(
-                                it,
-                                row.row.id,
-                                if (isChallenge(result.exceptionOrNull())) {
-                                    "被 Cloudflare 拦截：${challengeHint()}"
-                                } else {
-                                    result.exceptionOrNull()?.message ?: "加载失败。"
-                                },
-                                requestId,
-                            )
-                        }
-                        continue
-                    }
-                    if (cards.isEmpty()) {
-                        // 空页不是网络失败，但也不能一直显示成加载中。
-                        mutable.update { ExploreState.rowFailed(it, row.row.id, "这一栏暂时没有内容。", requestId) }
-                        continue
-                    }
-                    cards.forEach { card ->
-                        if (card.hasDisplayDetails()) exploreCardCache.put(card)
-                        val known = fetched[card.id]
-                        // 榜单卡片常常只有标题；不能用它覆盖缓存里已补全的作者/封面。
-                        if (known == null || (!known.hasDisplayDetails() && card.hasDisplayDetails())) {
-                            fetched[card.id] = card
-                        }
-                    }
-                    val ids = cards.map { it.id }.distinct()
-                    rowIds[row.row.id] = ids
-                    val merged = ExploreFeed.mergeCards(ids, catalog, fetched)
-                    mutable.update { ExploreState.rowLoaded(it, row.row.id, merged, requestId) }
-                }
-            }
-            if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return@launch
-            // 页面请求全部返回后停掉顶部刷新指示器；逐本补全在后台继续，不再挂顶部转圈。
-            mutable.update { it.copy(exploreRefreshing = false) }
-
-            val allIds = rowIds.values.flatten().distinct()
-            if (allIds.isEmpty()) {
+    /**
+     * 一页的收尾：按全局预算逐本补全缺失的作者/封面，再给出非阻断提示。
+     *
+     * 全局限流是 1 秒/请求，并发只会排队；这里保持串行，把失败阈值
+     * [EXPLORE_PUBLIC_FAILURE_STREAK] 也做成全局的，避免一条被 Cloudflare
+     * 拦截的链路把 20 次请求全部撞完。
+     */
+    private suspend fun finishTab(
+        tabId: String,
+        requestId: Long,
+        rowIds: LinkedHashMap<String, List<String>>,
+        rowFailures: Int,
+        fetched: MutableMap<String, SearchBook>,
+    ) {
+        if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
+        // 页面请求全部返回后停掉顶部刷新指示器；逐本补全在后台继续。
+        mutable.update { it.copy(exploreRefreshing = false) }
+        val allIds = rowIds.values.flatten().distinct()
+        if (allIds.isEmpty()) {
+            if (rowFailures > 0) {
                 mutable.update {
-                    ExploreState.failed(
+                    ExploreState.tabFailed(
                         it,
-                        if (rowFailures > 0) "公开榜单加载失败，请稍后下拉刷新重试。" else "公开榜单暂时没有内容。",
+                        tabId,
                         requestId,
-                    )
-                }
-                return@launch
-            }
-
-            fun publishRow(rowId: String) {
-                val ids = rowIds[rowId] ?: return
-                val merged = ExploreFeed.mergeCards(ids, catalog, fetched)
-                mutable.update { ExploreState.rowLoaded(it, rowId, merged, requestId) }
-            }
-
-            val missing = ExploreFeed.missingIds(allIds, catalog, fetched, limit = EXPLORE_AUTO_FETCH_LIMIT)
-            var failures = 0
-            var consecutiveFailures = 0
-            var processed = 0
-            for ((index, id) in missing.withIndex()) {
-                // 刷新/登录态变化后立即停止抓取剩余条目，别让旧一轮继续占用全局限流。
-                if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return@launch
-                val info = catching { exploreRepository.loadPublicBook(id) }
-                info.getOrNull()?.let { book ->
-                    fetched[book.id] = book
-                    // 立即写回跨轮缓存；不能等整轮结束，否则用户中途刷新会把已花掉的请求丢掉。
-                    exploreCardCache.put(book)
-                    rowIds.filterValues { id in it }.keys.forEach(::publishRow)
-                } ?: run {
-                    failures += 1
-                }
-                processed = index + 1
-                consecutiveFailures = if (info.isSuccess) 0 else consecutiveFailures + 1
-                mutable.update { ExploreState.progress(it, processed, missing.size, requestId, failures) }
-                // 同一轮连续失败达到阈值就不再尝试后续条目：公开链路被 Cloudflare 拦时，
-                // 继续逐本请求只会把整轮都拖进 1 秒/次的限流，页面却始终没有新卡片。
-                if (shouldStopPublicFetch(consecutiveFailures)) break
-            }
-            if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return@launch
-
-            // 收尾：以最终缓存重算每行，再给出整轮提示。
-            rowIds.keys.forEach(::publishRow)
-            val mergedAll = ExploreFeed.mergeCards(allIds, catalog, fetched)
-            if (mergedAll.isEmpty()) {
-                mutable.update {
-                    ExploreState.failed(
-                        it,
-                        ExploreState.emptyPublicResult(
-                            total = allIds.size,
-                            attempted = processed,
-                            failures = failures + rowFailures,
-                        ),
-                        requestId,
+                        "榜单加载失败，请稍后下拉刷新重试。",
                     )
                 }
             } else {
-                val completionNotice = ExploreState.completionWarning(
-                    total = allIds.size,
-                    shown = mergedAll.size,
-                    attempted = processed,
-                    failures = failures,
+                mutable.update {
+                    ExploreState.tabLoaded(
+                        it,
+                        tabId,
+                        requestId,
+                        "这个标签页暂时没有内容。",
+                    )
+                }
+            }
+            return
+        }
+
+        val catalog = { id: String -> catalogRepository.get(id)?.toSearchBook() }
+        fun publishRow(rowId: String) {
+            val ids = rowIds[rowId] ?: return
+            val merged = ExploreFeed.mergeCards(ids, catalog, fetched)
+            mutable.update { ExploreState.rowLoaded(it, rowId, merged, requestId) }
+        }
+
+        val missing = ExploreFeed.missingIds(allIds, catalog, fetched, limit = EXPLORE_AUTO_FETCH_LIMIT)
+        var failures = 0
+        var consecutiveFailures = 0
+        var processed = 0
+        for ((index, id) in missing.withIndex()) {
+            // 刷新/登录态变化后立即停止抓取剩余条目，别让旧一轮继续占用全局限流。
+            if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
+            val info = catching { exploreRepository.loadPublicBook(id) }
+            info.getOrNull()?.let { book ->
+                fetched[book.id] = book
+                // 立即写回跨轮缓存；不能等整轮结束，否则用户中途刷新会把已花掉的请求丢掉。
+                exploreCardCache.put(book)
+                rowIds.filterValues { id in it }.keys.forEach(::publishRow)
+            } ?: run {
+                failures += 1
+            }
+            processed = index + 1
+            consecutiveFailures = if (info.isSuccess) 0 else consecutiveFailures + 1
+            mutable.update { ExploreState.progress(it, processed, missing.size, requestId, failures) }
+            if (shouldStopPublicFetch(consecutiveFailures)) break
+        }
+        if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
+
+        // 收尾：以最终缓存重算每行，再给出整轮提示。
+        rowIds.keys.forEach(::publishRow)
+        val mergedAll = ExploreFeed.mergeCards(allIds, catalog, fetched)
+        if (mergedAll.isEmpty()) {
+            mutable.update {
+                ExploreState.tabFailed(
+                    it,
+                    tabId,
+                    requestId,
+                    ExploreState.emptyPublicResult(
+                        total = allIds.size,
+                        attempted = processed,
+                        failures = failures + rowFailures,
+                    ),
                 )
-                val rowNotice = if (rowFailures > 0) "有 $rowFailures 行加载失败，下拉刷新可重试。" else null
-                val warning = listOfNotNull(completionNotice, rowNotice).joinToString(" ").ifBlank { null }
-                mutable.update { ExploreState.completed(it, requestId, warning) }
+            }
+            return
+        }
+        val completionNotice = ExploreState.completionWarning(
+            total = allIds.size,
+            shown = mergedAll.size,
+            attempted = processed,
+            failures = failures,
+        )
+        val rowNotice = if (rowFailures > 0) "有 $rowFailures 行加载失败，下拉刷新可重试。" else null
+        val warning = listOfNotNull(completionNotice, rowNotice).joinToString(" ").ifBlank { null }
+        mutable.update { ExploreState.tabLoaded(it, tabId, requestId, warning) }
+    }
+
+    // ---- 全屏展开页 ----
+
+    /** 打开某一行的全屏展开页；公开年/月榜直接用行里已有的整页内容。 */
+    fun openExploreExpanded(row: ExploreFeedRow) {
+        val seed = state.value.exploreSections.asSequence()
+            .flatMap { it.rows.asSequence() }
+            .firstOrNull { it.row.id == row.id }
+            ?.books
+            .orEmpty()
+        mutable.update { ExploreState.beginExpanded(it, row, seed) }
+        val expanded = state.value.exploreExpanded ?: return
+        if (expanded.loading || expanded.books.isEmpty()) loadExpandedPage(append = false)
+    }
+
+    /** 展开页下拉刷新：重新取第 1 页。 */
+    fun refreshExploreExpanded() {
+        val expanded = state.value.exploreExpanded ?: return
+        mutable.update { ExploreState.beginExpanded(it, expanded.row, expanded.seedBooks) }
+        loadExpandedPage(append = false)
+    }
+
+    /** 滚到接近末尾时追加下一页。 */
+    fun appendExploreExpanded() {
+        if (!ExploreState.canAppendExpanded(state.value)) return
+        loadExpandedPage(append = true)
+    }
+
+    fun setExploreExpandedFilter(filter: ExploreExpandedFilter) =
+        mutable.update { it.copy(exploreExpandedFilter = filter) }
+
+    fun closeExploreExpanded() = mutable.update { ExploreState.closeExpanded(it) }
+
+    private fun loadExpandedPage(append: Boolean) {
+        val expanded = state.value.exploreExpanded ?: return
+        val page = if (append) expanded.page + 1 else 1
+        val requestId = expanded.requestId
+        mutable.update { ExploreState.expandedLoading(it, requestId) }
+        viewModelScope.launch {
+            val result = catching { exploreSectionSource.loadRowPage(expanded.row, page) }
+            if (state.value.exploreExpanded?.requestId != requestId) return@launch
+            result.onSuccess { data ->
+                mutable.update {
+                    ExploreState.expandedLoaded(it, requestId, page, data.books, data.hasNext)
+                }
+            }.onFailure { error ->
+                val message = if (isChallenge(error)) {
+                    "被 Cloudflare 拦截：${challengeHint()}"
+                } else {
+                    error.message ?: "加载失败。"
+                }
+                mutable.update { ExploreState.expandedFailed(it, requestId, message) }
             }
         }
     }
@@ -777,7 +940,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun onChallengeVerified() {
         val current = state.value
         mutable.update { it.copy(clearancePresent = app.sessionStore.hasClearance(), message = "验证完成，正在重试…") }
-        if (current.exploreLoadedOnce) loadExplore(refreshing = true)
+        if (current.exploreSections.any { it.loaded || it.busy }) loadExplore(refreshing = true)
         current.exploreDetailId?.let { id -> loadExploreDetail(id, current.exploreDetailSeed) }
     }
 
@@ -798,7 +961,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 message = "已清除验证凭证，正在重试公开页…",
             )
         }
-        if (state.value.exploreLoadedOnce) loadExplore()
+        if (state.value.exploreSections.any { it.loaded || it.busy }) loadExplore()
     }
 
     /** 403 / 挑战页时的统一提示：说明这是「浏览器 JS 挑战」而非可点击的验证。 */

@@ -111,6 +111,8 @@ class Wenku8Application : Application() {
                     if (field == SEARCH_FIELD_AUTHOR) CatalogSearchField.AUTHOR else CatalogSearchField.TITLE,
                 ).map { it.toSearchBook() }
             },
+            tagLookup = { tag -> catalogRepository.searchTag(tag).map { it.toSearchBook() } },
+            tagList = { catalogRepository.tagList() },
         )
     }
     val catalogRepository: com.example.hyperreader.core.CatalogRepository by lazy { com.example.hyperreader.core.CatalogRepository(this) }

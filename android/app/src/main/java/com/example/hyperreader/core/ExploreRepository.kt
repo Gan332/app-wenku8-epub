@@ -3,10 +3,11 @@ package com.example.hyperreader.core
 import com.example.hyperreader.model.SearchBook
 
 /**
- * 登录墙内的数据源：只剩官方标签这类「可选增强」。
+ * 登录墙内的数据源：官方标签与 toplist 榜单。
  *
- * 探索公开榜已统一由 [ExploreSectionSource] 提供（[Wenku8BookSource] 的探索页提供者），
- * 不再按登录态裁剪，也不在探索页使用 `toplist.php` / `articlelist.php`。
+ * 探索公开榜（年/月/首页）仍由 [ExploreSectionSource] 的无会话链路提供；
+ * 这里只在用户已登录时按本人会话访问 `toplist.php` / `tags.php`，
+ * 不在匿名场景内置任何凭据，也不碰 `articlelist.php`。
  */
 class Wenku8DataSource(
     private val http: Wenku8HttpClient,
@@ -27,11 +28,28 @@ class Wenku8DataSource(
     }
 
     /** 单个标签的书（`tags.php?t=X` 第 1 页）。需要用户自己的会话，不内置任何凭据。 */
-    override suspend fun tagBooks(tag: String): List<SearchBook> {
+    override suspend fun tagBooks(tag: String): List<SearchBook> = tagPage(tag, 1).books
+
+    /** 标签分页：`tags.php` 与站内搜索一样用 `page=` 翻页。 */
+    override suspend fun tagPage(tag: String, page: Int): ExploreRowPage {
         if (!sessionStore.hasSession()) throw Wenku8Exception("浏览标签需要登录 wenku8。", "AUTH_REQUIRED")
-        val result = http.fetchTextInteractive(Wenku8Urls.tag(tag), "explore:tag", Wenku8Urls.BASE)
+        val result = http.fetchTextInteractive(Wenku8Urls.tag(tag, page), "explore:tag:$tag:$page", Wenku8Urls.BASE)
         requireLoggedInPage(result.html)
-        return Wenku8Parser.parseSearchResults(result.html, result.finalUrl)
+        val parsed = Wenku8Parser.parseSearchPage(result.html, result.finalUrl, page)
+        return ExploreRowPage(parsed.books, parsed.hasNextPage)
+    }
+
+    /** 登录墙内榜单：`toplist.php?sort=…&page=N`。 */
+    override suspend fun topList(sort: String, page: Int): ExploreRowPage {
+        if (!sessionStore.hasSession()) throw Wenku8Exception("查看榜单需要登录 wenku8。", "AUTH_REQUIRED")
+        val result = http.fetchTextInteractive(
+            Wenku8Urls.toplist(sort, page),
+            "explore:toplist:$sort:$page",
+            Wenku8Urls.BASE,
+        )
+        requireLoggedInPage(result.html)
+        val parsed = Wenku8Parser.parseTopListPage(result.html, result.finalUrl, page)
+        return ExploreRowPage(parsed.books, parsed.hasNextPage)
     }
 
     /** 会话失效时清本地会话并抛出登录提示；**不尝试绕过**登录墙。 */
@@ -61,11 +79,20 @@ class ExplorePublicSource(private val http: Wenku8HttpClient) : ExploreSectionSo
      * 卡片解析走 [Wenku8Parser.parsePublicCards]（跳过登录表单启发式，但仍识别风控页）。
      */
     override suspend fun loadRow(row: ExploreFeedRow): List<SearchBook> {
-        val result = http.fetchText(row.url, "explore-public:${row.id}", Wenku8Urls.BASE)
+        val result = http.fetchText(row.resolveUrl(), "explore-public:${row.id}", Wenku8Urls.BASE)
         if (Wenku8Url.isLoginUrl(result.finalUrl)) {
             throw Wenku8Exception("公开榜单需要先完成站点登录或浏览器验证。", "AUTH_REQUIRED")
         }
         return Wenku8Parser.parsePublicCards(result.html, result.finalUrl)
+    }
+
+    /** 站点主页推荐块（LNR 首页）；匿名可访问，但主页不在中继白名单内，始终直连。 */
+    suspend fun loadHomeBlocks(): List<Wenku8Parser.HomeBlock> {
+        val result = http.fetchText(Wenku8Urls.HOME, "explore-public:home", Wenku8Urls.BASE)
+        if (Wenku8Url.isLoginUrl(result.finalUrl)) {
+            throw Wenku8Exception("站点主页需要先完成浏览器验证。", "AUTH_REQUIRED")
+        }
+        return Wenku8Parser.parseHomeBlocks(result.html, result.finalUrl)
     }
 
     /**

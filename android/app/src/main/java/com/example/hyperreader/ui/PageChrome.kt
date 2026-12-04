@@ -20,17 +20,17 @@ package com.example.hyperreader.ui
  */
 
 /** 当前显示的全屏层。名字与 `StudioApp` 里 `AnimatedContent` 的 key 一致。 */
-enum class ShellPage { AUTHOR, DETAIL, HISTORY, SEARCH, BOOKMARKS, EXPORT, TABS }
+enum class ShellPage { AUTHOR, DETAIL, EXPANDED, HISTORY, SEARCH, BOOKMARKS, EXPORT, TABS }
 
 /**
  * 返回键/返回图标的目标。
  *
  * `NONE` 表示没有可返回的上层——此时**不能**拦截返回键，交回系统（退出 App）。
  */
-enum class UpTarget { NONE, CLOSE_AUTHOR, CLOSE_DETAIL, CLOSE_HISTORY, CLOSE_SEARCH, CLOSE_BOOKMARKS, CLOSE_EXPORT, CLOSE_SETTINGS }
+enum class UpTarget { NONE, CLOSE_AUTHOR, CLOSE_DETAIL, CLOSE_EXPANDED, CLOSE_HISTORY, CLOSE_SEARCH, CLOSE_BOOKMARKS, CLOSE_EXPORT, CLOSE_SETTINGS }
 
 /**
- * 覆盖页的优先级：同作者 > 详情 > 导出记录 > 搜索 > 书签中心 > 导出向导 > 主导航。
+ * 覆盖页的优先级：同作者 > 详情 > 展开页 > 导出记录 > 搜索 > 书签中心 > 导出向导 > 主导航。
  *
  * 「同作者」压在详情之上：从详情点进来时详情状态保留，返回同作者页后仍回到原详情。
  * 从同作者页再点开一本书时，页面会先关掉同作者再进详情，不会两层抢显示。
@@ -41,6 +41,7 @@ enum class UpTarget { NONE, CLOSE_AUTHOR, CLOSE_DETAIL, CLOSE_HISTORY, CLOSE_SEA
 fun StudioUiState.shellPage(): ShellPage = when {
     authorWorksOpen -> ShellPage.AUTHOR
     exploreDetailId != null -> ShellPage.DETAIL
+    exploreExpanded != null -> ShellPage.EXPANDED
     showJobHistory -> ShellPage.HISTORY
     searchPageOpen -> ShellPage.SEARCH
     bookmarkCenterOpen -> ShellPage.BOOKMARKS
@@ -77,6 +78,7 @@ fun ExportStep.exportStepTitle(): String = when (this) {
 fun StudioUiState.chromeTitle(): String = when (shellPage()) {
     ShellPage.AUTHOR -> if (authorWorksName.isBlank()) "同作者作品" else "作者：${authorWorksName}"
     ShellPage.DETAIL -> "书籍详情"
+    ShellPage.EXPANDED -> exploreExpanded?.row?.title?.takeIf { it.isNotBlank() } ?: "展开"
     ShellPage.HISTORY -> "导出记录"
     ShellPage.SEARCH -> "搜索"
     ShellPage.BOOKMARKS -> "书签"
@@ -95,6 +97,7 @@ fun StudioUiState.chromeTitle(): String = when (shellPage()) {
 fun StudioUiState.chromeSubtitle(): String = when (shellPage()) {
     ShellPage.AUTHOR -> "这位作者在 Wenku8 的公开作品"
     ShellPage.DETAIL -> "作品档案 · Wenku8"
+    ShellPage.EXPANDED -> "该栏目的全部书目"
     ShellPage.HISTORY -> "已生成的 EPUB 与任务状态"
     ShellPage.SEARCH -> "在 Wenku8 站内查找作品"
     ShellPage.BOOKMARKS -> "所有书籍里的阅读标记"
@@ -129,6 +132,7 @@ fun StudioUiState.chromeSubtitle(): String = when (shellPage()) {
 fun StudioUiState.upTarget(): UpTarget = when (shellPage()) {
     ShellPage.AUTHOR -> UpTarget.CLOSE_AUTHOR
     ShellPage.DETAIL -> UpTarget.CLOSE_DETAIL
+    ShellPage.EXPANDED -> UpTarget.CLOSE_EXPANDED
     ShellPage.HISTORY -> UpTarget.CLOSE_HISTORY
     ShellPage.SEARCH -> UpTarget.CLOSE_SEARCH
     ShellPage.BOOKMARKS -> UpTarget.CLOSE_BOOKMARKS

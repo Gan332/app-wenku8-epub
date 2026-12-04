@@ -4,56 +4,131 @@ import com.example.hyperreader.model.SearchBook
 import java.time.YearMonth
 
 /**
- * 探索页的分区与取数定义。
+ * 探索页的标签页与行定义（复刻 LNR 的 首页 / 全部 / 分类）。
  *
- * 信息架构（0.19.0 全量重构）：
- * - **年度精选**：当前年份往前 5 年，每年一行；
- * - **月度新书**：当前月份往前 3 个月，每月一行。
+ * 信息架构：
+ * - **首页**：站点主页 `#centers` 的三个推荐块，行标题由站点给；
+ *   未登录或抓取失败时回落到公开年度榜的前三行，保证没有登录墙也能看到内容。
+ * - **全部**：公开年度精选（近 5 年）+ 公开月度新书（近 3 月）+
+ *   `toplist.php` 的四类榜单（热门/动画化/今日更新/新书一览，登录后显示）。
+ * - **分类**：`exploreTags` 的前 49 个标签，每行一个标签；未登录时用本地索引兜底。
  *
- * 两个分区同屏展示，不再用 TabRow 一次只看一个榜。所有行都是匿名公开页
- * （`/zt/sugoi/{year}.php`、`/zt/booklist/{yyyyMM}.php`），无登录门控。
- *
- * 这里只负责“分区 / 行 → 卡片 ID / 卡片”的纯数据规则；页面状态在
+ * 这里只负责“标签页 / 行 → 地址 / 类型”的纯数据规则；页面状态在
  * [com.example.hyperreader.ui.ExploreState]，网络取数由
- * [com.example.hyperreader.core.Wenku8ExplorePageProvider] 走无会话客户端。
+ * [com.example.hyperreader.core.Wenku8ExplorePageProvider] 负责。
  */
 object ExploreFeed {
-    /** 年度精选分区 ID。 */
-    const val SECTION_ANNUAL = "annual"
+    const val TAB_HOME = "home"
+    const val TAB_ALL = "all"
+    const val TAB_TAGS = "tags"
 
-    /** 月度新书分区 ID。 */
-    const val SECTION_MONTHLY = "monthly"
+    /** 分类标签页最多展示的标签行数（LNR `slice(0..48)` 的 49 行）。 */
+    const val TAG_ROW_LIMIT = 49
 
     /**
-     * 生成两个分区。顺序固定：年度精选在前，月度新书在后。
+     * 三个标签页的静态骨架。
      *
-     * 行标题不再带分区名（避免「年度精选」出现两次）：
-     * 年度行叫「2026 年度」，月度行叫「2026 年 11 月」。
+     * 首页与分类的行是动态的：首页抓完主页后替换，分类由 `exploreTags` 生成。
+     * 全部页的行是固定的，未登录时由 UI 过滤掉 [ExploreFeedRow.requiresSession] 的行。
      */
-    fun sections(today: YearMonth = YearMonth.now()): List<ExploreSection> {
-        val year = today.year
-        val annual = (0 until 5).map { offset ->
-            val value = year - offset
+    fun sections(today: YearMonth = YearMonth.now()): List<ExploreSection> = listOf(
+        ExploreSection(TAB_HOME, "首页", emptyList()),
+        ExploreSection(TAB_ALL, "全部", allRows(today)),
+        ExploreSection(TAB_TAGS, "分类", emptyList()),
+    )
+
+    /** 「全部」页：公开年/月榜在前，登录墙榜单在后。 */
+    fun allRows(today: YearMonth = YearMonth.now()): List<ExploreFeedRow> =
+        annualRows(today) + monthlyRows(today) + topListRows()
+
+    /** 公开年度精选：当前年往前 5 年。 */
+    fun annualRows(today: YearMonth = YearMonth.now()): List<ExploreFeedRow> =
+        (0 until 5).map { offset ->
+            val value = today.year - offset
             ExploreFeedRow(
                 id = "sugoi-$value",
                 title = "$value 年度",
                 url = Wenku8Urls.sugoi(value),
+                kind = ExploreRowKind.PUBLIC,
+                expandable = true,
             )
         }
-        val monthly = (0 until 3).map { offset ->
+
+    /** 公开月度新书：当前月往前 3 月。 */
+    fun monthlyRows(today: YearMonth = YearMonth.now()): List<ExploreFeedRow> =
+        (0 until 3).map { offset ->
             val value = today.minusMonths(offset.toLong())
             val stamp = "${value.year}${value.monthValue.toString().padStart(2, '0')}"
             ExploreFeedRow(
                 id = "booklist-$stamp",
                 title = "${value.year} 年 ${value.monthValue} 月",
                 url = Wenku8Urls.booklist(stamp),
+                kind = ExploreRowKind.PUBLIC,
+                expandable = true,
             )
         }
-        return listOf(
-            ExploreSection(SECTION_ANNUAL, "年度精选", annual),
-            ExploreSection(SECTION_MONTHLY, "月度新书", monthly),
-        )
-    }
+
+    /** LNR「全部」页的四类 toplist 榜单；需要用户自己的会话。 */
+    fun topListRows(): List<ExploreFeedRow> = listOf(
+        ExploreFeedRow(
+            id = "top-allvisit",
+            title = "热门轻小说",
+            url = Wenku8Urls.toplist("allvisit"),
+            kind = ExploreRowKind.TOP_LIST,
+            expandable = true,
+            requiresSession = true,
+            sort = "allvisit",
+        ),
+        ExploreFeedRow(
+            id = "top-anime",
+            title = "动画化作品",
+            url = Wenku8Urls.toplist("anime"),
+            kind = ExploreRowKind.TOP_LIST,
+            expandable = true,
+            requiresSession = true,
+            sort = "anime",
+        ),
+        ExploreFeedRow(
+            id = "top-lastupdate",
+            title = "今日更新",
+            url = Wenku8Urls.toplist("lastupdate"),
+            kind = ExploreRowKind.TOP_LIST,
+            expandable = true,
+            requiresSession = true,
+            sort = "lastupdate",
+        ),
+        ExploreFeedRow(
+            id = "top-postdate",
+            title = "新书一览",
+            url = Wenku8Urls.toplist("postdate"),
+            kind = ExploreRowKind.TOP_LIST,
+            expandable = true,
+            requiresSession = true,
+            sort = "postdate",
+        ),
+    )
+
+    /** 首页兜底：未登录时用公开年度榜的前三行顶替站点主页推荐。 */
+    fun homeFallbackRows(today: YearMonth = YearMonth.now()): List<ExploreFeedRow> =
+        annualRows(today).take(3)
+
+    /** 分类页：把标签列表转成行；空标签不生成行。 */
+    fun tagRows(tags: List<String>): List<ExploreFeedRow> =
+        tags.asSequence()
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .distinct()
+            .take(TAG_ROW_LIMIT)
+            .map { tag ->
+                ExploreFeedRow(
+                    id = "tag-$tag",
+                    title = tag,
+                    kind = ExploreRowKind.TAG,
+                    expandable = true,
+                    tag = tag,
+                )
+            }
+            .toList()
 
     /**
      * 公开榜单只取书籍 ID：卡片字段由本地索引或后续补全提供，避免把“匿名页的链接”
@@ -126,7 +201,7 @@ internal fun SearchBook?.hasDisplayDetails(): Boolean =
  * [com.example.hyperreader.ui.StudioViewModel.EXPLORE_AUTO_FETCH_LIMIT] 本。
  * 若不保留已补结果，下一次刷新会从同一批缺失项重新开始，后面的书永远轮不到。
  *
- * 这里只缓存**展示字段**，不参与会话、目录或导出；容量上限按 8 个公开榜单的常见规模取值，
+ * 这里只缓存**展示字段**，不参与会话、目录或导出；容量上限按多个公开榜单的常见规模取值，
  * 超出后淘汰最早写入的条目，避免长时间使用无限增长。
  */
 class ExploreCardCache(private val capacity: Int = DEFAULT_CAPACITY) {
