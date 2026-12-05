@@ -15,32 +15,40 @@ mod parse;
 pub use blocks::NativeBlock;
 pub use parse::{parse_epub, NativeChapter, NativeEpub};
 
+use jni::errors::{Error, ThrowRuntimeExAndDefault};
 use jni::objects::{JClass, JString};
 use jni::sys::jboolean;
-use jni::JNIEnv;
+use jni::EnvUnowned;
 
 /// JNI：`com.example.hyperreader.reader.EpubNative.parse(path, stripCjkGaps): String?`
+///
+/// jni 0.22 起原生方法签名的参数是 [`EnvUnowned`]：它只承载原始 `JNIEnv` 指针，
+/// 必须经 `with_env` 升级为 `Env` 才能调用真正的 JNI API。`with_env` 同时用
+/// `catch_unwind` 包裹闭包，避免 panic 越过 FFI 边界；返回的 `EnvOutcome` 用
+/// `resolve::<ThrowRuntimeExAndDefault>()` 落成 `JString`（panic 会在 Java 侧抛异常）。
+///
+/// 失败路径语义不变：拿不到路径、解析失败、无法构造返回串时均返回 Java `null`，
+/// 让 Kotlin 侧回退 legacy zip+Jsoup 路径。返回值用 `JString`（对 `jstring` 透明），
+/// 与 jni 0.22 文档里的原生方法示例一致。
 #[no_mangle]
-pub extern "system" fn Java_com_example_hyperreader_reader_EpubNative_parse(
-    mut env: JNIEnv,
-    _class: JClass,
-    path: JString,
+pub extern "system" fn Java_com_example_hyperreader_reader_EpubNative_parse<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    path: JString<'caller>,
     strip_cjk_gaps: jboolean,
-) -> jni::sys::jstring {
-    let Ok(path) = env.get_string(&path) else {
-        return std::ptr::null_mut();
-    };
-    let path: String = path.into();
-    let json = parse_epub(&path, strip_cjk_gaps != 0).and_then(|v| {
-        serde_json::to_string(&v).map_err(|e| format!("serialize: {e}"))
+) -> JString<'caller> {
+    let outcome = unowned_env.with_env(|env| -> Result<JString<'caller>, Error> {
+        let path: String = path.try_to_string(env)?;
+        let json = parse_epub(&path, strip_cjk_gaps != 0).and_then(|v| {
+            serde_json::to_string(&v).map_err(|e| format!("serialize: {e}"))
+        });
+        match json {
+            Ok(json) => Ok(JString::from_str(env, json)?),
+            Err(_) => Ok(JString::null()),
+        }
     });
-    match json {
-        Ok(json) => match env.new_string(json) {
-            Ok(s) => s.into_raw(),
-            Err(_) => std::ptr::null_mut(),
-        },
-        Err(_) => std::ptr::null_mut(),
-    }
+    // with_env 会捕获 panic；ThrowRuntimeExAndDefault 在 Err/panic 时向 JVM 抛异常并返回默认值（null）。
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[cfg(test)]
