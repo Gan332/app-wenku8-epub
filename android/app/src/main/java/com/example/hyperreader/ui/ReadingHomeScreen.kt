@@ -249,7 +249,7 @@ private fun ContinueReadingCard(
                     url = entry.coverUrl,
                     contentDescription = entry.title,
                     modifier = Modifier.fillMaxWidth().aspectRatio(LnrDimens.POSTER_ASPECT),
-                    targetWidthDp = 220,
+                    targetWidth = UiDimens.heroCoverWidth,
                 )
             }
             Column(
@@ -349,7 +349,7 @@ private fun RecentBookCard(
                     url = entry.coverUrl,
                     contentDescription = entry.title,
                     modifier = Modifier.fillMaxSize(),
-                    targetWidthDp = 160,
+                    targetWidth = UiDimens.recentCardWidth,
                 )
             }
         }

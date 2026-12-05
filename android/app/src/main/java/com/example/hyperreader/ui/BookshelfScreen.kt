@@ -657,7 +657,7 @@ private fun BookshelfCard(
                 modifier = Modifier
                     .size(UiDimens.shelfCoverWidth, UiDimens.shelfCoverHeight)
                     .clip(RoundedCornerShape(UiDimens.cardCorner)),
-                targetWidthDp = 222,
+                targetWidth = UiDimens.shelfCoverWidth,
             )
             Column(
                 modifier = Modifier

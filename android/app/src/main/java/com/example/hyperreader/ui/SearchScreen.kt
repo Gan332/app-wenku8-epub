@@ -293,7 +293,7 @@ internal fun SearchResultCard(result: SearchBook, onOpen: (SearchBook) -> Unit, 
                     url = result.coverUrl,
                     contentDescription = result.title,
                     modifier = Modifier.fillMaxSize(),
-                    targetWidthDp = 180,
+                    targetWidth = UiDimens.searchCoverWidth,
                 )
             }
             Column(

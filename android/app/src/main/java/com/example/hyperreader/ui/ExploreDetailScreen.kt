@@ -311,7 +311,7 @@ private fun BookProfile(
                         url = coverUrl,
                         contentDescription = title,
                         modifier = Modifier.fillMaxWidth().aspectRatio(LnrDimens.POSTER_ASPECT),
-                        targetWidthDp = 480,
+                        targetWidth = UiDimens.heroCoverWidth,
                     )
                 }
                 Column(

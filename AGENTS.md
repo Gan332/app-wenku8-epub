@@ -398,7 +398,10 @@ OkHttp 客户端，从而绕过 `Wenku8HttpClient` 的全局 1 秒限流与 429 
 
 - 内存 LruCache + 磁盘 `cacheDir/covers`
 - 下载走共享的无 Cookie 客户端
-- 按目标宽度下采样，避免 OOM
+- **`CoverImage.targetWidth` 必须是布局实际 dp**（内部乘 density），禁止把 3x 像素值当 dp；
+  按目标宽度与 2048px 长边上限取更小采样，避免 OOM
+- 封面与在线阅读插图走 `INTERACTIVE` 图片请求，导出继续 `BATCH`（1 秒/请求）
+- 瞬时网络/解码错误重试 1 次；`loadBytes` 按规范化 URL 合并并发请求
 - 缩放手势自行实现（`detectTransformGestures`），不引入 panpf
 
 ### 4.8 阅读器：XY reader（0.13.0 起）

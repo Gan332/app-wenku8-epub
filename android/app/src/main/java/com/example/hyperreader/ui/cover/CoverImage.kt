@@ -18,7 +18,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.example.hyperreader.Wenku8Application
 import top.yukonga.miuix.kmp.basic.Text
@@ -32,26 +32,27 @@ fun rememberCoverRepository(): CoverRepository {
 
 /**
  * 网络封面。加载中与失败都显示主题色占位，不阻塞页面。
- * @param targetWidthDp 下采样目标宽度，<=0 表示按原图加载。
+ * @param targetWidth 布局实际宽度（dp）；内部乘屏幕密度得到像素，null 表示按原图加载。
  */
 @Composable
 fun CoverImage(
     url: String?,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    targetWidthDp: Int = 0,
+    targetWidth: Dp? = null,
 ) {
     val repository = rememberCoverRepository()
-    val density = LocalDensity.current
-    val targetPx = if (targetWidthDp > 0) with(density) { targetWidthDp.dp.roundToPx() } else 0
+    val density = LocalDensity.current.density
+    val targetPx = coverTargetWidthPx(targetWidth?.value, density)
+    val key = remember(url) { url?.trim()?.takeIf { it.isNotEmpty() }?.let(repository::normalize) }
 
-    var bitmap by remember(url, targetPx) { mutableStateOf<ImageBitmap?>(null) }
-    var failed by remember(url, targetPx) { mutableStateOf(false) }
+    var bitmap by remember(key, targetPx) { mutableStateOf<ImageBitmap?>(null) }
+    var failed by remember(key, targetPx) { mutableStateOf(false) }
 
-    LaunchedEffect(url, targetPx) {
-        if (url.isNullOrBlank()) return@LaunchedEffect
+    LaunchedEffect(key, targetPx) {
+        if (key == null) return@LaunchedEffect
         // 不在组合期同步解码（大图首帧会卡主线程）；load 在 IO 线程先查内存再查磁盘。
-        val loaded = repository.load(url, targetPx)
+        val loaded = repository.load(key, targetPx)
         bitmap = loaded
         failed = loaded == null
     }
@@ -70,7 +71,11 @@ fun CoverImage(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (failed) "无封面" else "加载中",
+                text = when {
+                    key == null -> "无封面"
+                    failed -> "加载失败"
+                    else -> "加载中"
+                },
                 fontSize = UiDimens.captionSmall,
                 textAlign = TextAlign.Center,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),

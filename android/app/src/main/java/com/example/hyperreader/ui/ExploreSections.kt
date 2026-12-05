@@ -177,7 +177,7 @@ private fun ExploreBookCard(book: SearchBook, onClick: () -> Unit) {
                     .fillMaxWidth()
                     .height(LnrDimens.exploreCoverHeight)
                     .clip(RoundedCornerShape(LnrDimens.coverCorner)),
-                targetWidthDp = LnrDimens.exploreCoverWidth.value.toInt(),
+                targetWidth = LnrDimens.exploreCoverWidth,
             )
         }
         Column(
@@ -382,7 +382,7 @@ private fun ExploreListCard(book: SearchBook, onClick: () -> Unit) {
                 .width(LnrDimens.coverWidth)
                 .height(LnrDimens.coverHeight)
                 .clip(RoundedCornerShape(LnrDimens.coverCorner)),
-            targetWidthDp = LnrDimens.coverWidth.value.toInt(),
+            targetWidth = LnrDimens.coverWidth,
         )
         Column(
             modifier = Modifier

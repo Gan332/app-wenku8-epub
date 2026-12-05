@@ -6,14 +6,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +36,7 @@ import androidx.compose.ui.window.DialogProperties
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Close
 import kotlin.math.abs
@@ -49,13 +54,22 @@ fun CoverViewerDialog(
     onDismiss: () -> Unit,
 ) {
     val repository = rememberCoverRepository()
-    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-    var failed by remember(url) { mutableStateOf(false) }
+    val key = remember(url) { url?.trim()?.takeIf { it.isNotEmpty() }?.let(repository::normalize) }
+    var bitmap by remember(key) { mutableStateOf<ImageBitmap?>(null) }
+    var failed by remember(key) { mutableStateOf(false) }
+    var retryToken by remember(key) { mutableIntStateOf(0) }
 
-    LaunchedEffect(url) {
-        if (url.isNullOrBlank()) return@LaunchedEffect
-        bitmap = repository.load(url)
-        failed = bitmap == null
+    LaunchedEffect(key, retryToken) {
+        if (key == null) {
+            bitmap = null
+            failed = false
+            return@LaunchedEffect
+        }
+        bitmap = null
+        failed = false
+        val loaded = repository.load(key)
+        bitmap = loaded
+        failed = loaded == null
     }
 
     var scale by remember(url) { mutableFloatStateOf(1f) }
@@ -107,7 +121,18 @@ fun CoverViewerDialog(
                             translationY = offset.y,
                         ),
                 )
-                failed -> Text("封面加载失败", color = Color.White, fontSize = UiDimens.body)
+                key == null -> Text("无封面", color = Color.White, fontSize = UiDimens.body)
+                failed -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+                ) {
+                    Text("封面加载失败", color = Color.White, fontSize = UiDimens.body)
+                    TextButton(
+                        text = "重试",
+                        onClick = { retryToken += 1 },
+                        modifier = Modifier.heightIn(min = UiDimens.touchMin),
+                    )
+                }
                 else -> Text("正在加载封面…", color = Color.White, fontSize = UiDimens.body)
             }
 

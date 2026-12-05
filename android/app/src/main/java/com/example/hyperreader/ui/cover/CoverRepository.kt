@@ -6,14 +6,18 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.hyperreader.core.Wenku8Endpoint
+import com.example.hyperreader.core.Wenku8Exception
 import com.example.hyperreader.core.Wenku8HttpClient
 import com.example.hyperreader.core.Wenku8Url
+import com.example.hyperreader.http.HttpRateLimiter
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -23,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * 刻意不引入 Coil/Glide：项目自带的 [Wenku8HttpClient] 带全局 1 秒限流与
  * HTTP 429 退避，第三方图片库会自建 OkHttp 客户端从而绕过限流去请求
- * img.wenku8.com。复用现有客户端更安全，也保持与导出流程一致的下载路径。
+ * img.wenku8.com。复用现有客户端更安全；封面/插图走交互档，导出仍走批量档。
  *
  * 缓存分两层：内存 LruCache + 磁盘 cacheDir/covers。
  *
@@ -36,6 +40,8 @@ class CoverRepository(context: Context) {
     private val client = Wenku8HttpClient(File(context.cacheDir, "wenku8-covers"))
     /** 同一 URL 的并发加载合并成一次：列表里同一本书的封面常被多屏同时请求。 */
     private val inflight = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
+    /** 在线阅读的图片字节同样按 URL 合并：预取与渲染常同时请求同一张插图。 */
+    private val bytesInflight = ConcurrentHashMap<String, CompletableDeferred<ByteArray?>>()
     /** 下载与清理互斥：trim 与写入并发时会按过期总量继续删，把刚写好的封面删掉。 */
     private val diskLock = Any()
     /**
@@ -74,7 +80,7 @@ class CoverRepository(context: Context) {
      * 加载封面。优先内存/磁盘缓存，其次网络。
      *
      * 并发去重按 URL：一次下载，多种宽度共用；后来者拿到共享结果后按**自己的**宽度
-     * 从磁盘重新解码。直接把领先者的位图交给别人会让 480dp 的详情封面顶替全屏原图。
+     * 从磁盘重新解码。直接把领先者的位图交给别人会让小尺寸封面顶替全屏原图。
      * @param targetWidthPx 目标宽度（像素），用于下采样避免 OOM；<=0 表示原图。
      */
     suspend fun load(url: String, targetWidthPx: Int = 0): ImageBitmap? = withContext(Dispatchers.IO) {
@@ -115,16 +121,16 @@ class CoverRepository(context: Context) {
         }
 
     private suspend fun fetchRemote(key: String, file: File, targetWidthPx: Int): ImageBitmap? {
-        val downloaded = runCatching {
-            client.downloadImage(Wenku8Endpoint.toRelayUrl(key), REFERER, "cover", "cover")
-        }.getOrNull() ?: return null
-
-        val source = File(downloaded.path)
-        val bytes = runCatching { source.readBytes() }.getOrNull()
-        source.delete()
-        bytes ?: return null
-
-        val bitmap = decodeBytes(bytes, targetWidthPx) ?: return null
+        val (bytes, bitmap) = withImageRetry {
+            val fetched = client.fetchImageBytes(
+                Wenku8Endpoint.toRelayUrl(key),
+                COVER_JOB_ID,
+                REFERER,
+                HttpRateLimiter.Mode.INTERACTIVE,
+            )
+            val decoded = decodeBytes(fetched, targetWidthPx) ?: throw ImageDecodeFailure()
+            fetched to decoded
+        }
         runCatching {
             writeCache(file, bytes)
             trimDisk()
@@ -136,27 +142,70 @@ class CoverRepository(context: Context) {
     /**
      * 读取图片原始字节，供 xy-reader 的整页图片排版使用。
      * 与 [load] 共用内存/磁盘缓存和同一限流客户端；失败返回 null，正文可降级继续阅读。
+     *
+     * 预取与渲染同时请求同一张图时按规范化 URL 合并，只下载一次；瞬时错误重试 1 次。
      */
     suspend fun loadBytes(url: String): ByteArray? = withContext(Dispatchers.IO) {
         val key = normalize(url)
         val file = cacheFile(key)
-        if (file.isFile) runCatching { file.readBytes() }.getOrNull()?.let { return@withContext it }
-        val downloaded = try {
-            client.downloadImage(Wenku8Endpoint.toRelayUrl(key), REFERER, "reader-image", "image")
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return@withContext null
+        if (file.isFile) {
+            runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
         }
-        val bytes = runCatching { File(downloaded.path).readBytes() }.getOrNull()
-        File(downloaded.path).delete()
-        bytes?.takeIf { it.isNotEmpty() }?.also {
-            runCatching {
-                writeCache(file, it)
-                trimDisk()
+
+        val gate = CompletableDeferred<ByteArray?>()
+        bytesInflight.putIfAbsent(key, gate)?.let { leader ->
+            return@withContext awaitSharedBytes(leader)
+        }
+        scope.launch {
+            val result = runCatching { fetchBytesRemote(key, file) }.getOrNull()
+            gate.complete(result)
+            bytesInflight.remove(key, gate)
+        }
+        awaitSharedBytes(gate)
+    }
+
+    private suspend fun fetchBytesRemote(key: String, file: File): ByteArray {
+        val bytes = withImageRetry {
+            val fetched = client.fetchImageBytes(
+                Wenku8Endpoint.toRelayUrl(key),
+                READER_IMAGE_JOB_ID,
+                REFERER,
+                HttpRateLimiter.Mode.INTERACTIVE,
+            )
+            if (fetched.isEmpty()) throw Wenku8Exception("源站响应为空。", "EMPTY_RESPONSE")
+            fetched
+        }
+        runCatching {
+            writeCache(file, bytes)
+            trimDisk()
+        }
+        return bytes
+    }
+
+    /** 瞬时网络/解码错误重试 1 次；取消与永久错误立即向上抛。 */
+    private suspend fun <T> withImageRetry(block: suspend () -> T): T {
+        var attempt = 0
+        while (true) {
+            try {
+                return block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (attempt >= MAX_IMAGE_RETRIES || !isTransientImageError(error)) throw error
+                attempt += 1
+                delay(IMAGE_RETRY_DELAY_MS)
             }
         }
     }
+
+    private suspend fun awaitSharedBytes(gate: CompletableDeferred<ByteArray?>): ByteArray? =
+        try {
+            gate.await()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            null
+        }
 
     private fun decode(file: File, targetWidthPx: Int): ImageBitmap? {
         if (!file.isFile) return null
@@ -168,20 +217,16 @@ class CoverRepository(context: Context) {
     private fun decodeBytes(bytes: ByteArray, targetWidthPx: Int): ImageBitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        if (targetWidthPx > 0 && bounds.outWidth > targetWidthPx) {
-            while (bounds.outWidth / (sample * 2) >= targetWidthPx) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = coverSampleSize(bounds.outWidth, bounds.outHeight, targetWidthPx)
         }
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
     }
 
     private fun decodeFileWithSampling(path: String, targetWidthPx: Int, outWidth: Int, outHeight: Int): ImageBitmap? {
-        var sample = 1
-        if (targetWidthPx > 0 && outWidth > targetWidthPx) {
-            while (outWidth / (sample * 2) >= targetWidthPx) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = coverSampleSize(outWidth, outHeight, targetWidthPx)
         }
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeFile(path, options)?.asImageBitmap()
     }
 
@@ -225,7 +270,32 @@ class CoverRepository(context: Context) {
         const val REFERER = "https://www.wenku8.net/"
         const val PART_SUFFIX = ".part"
         const val STALE_PART_MS = 60L * 60 * 1000
+        const val COVER_JOB_ID = "cover"
+        const val READER_IMAGE_JOB_ID = "reader-image"
+        const val IMAGE_RETRY_DELAY_MS = 300L
+        const val MAX_IMAGE_RETRIES = 1
     }
+}
+
+/** 下载成功但 BitmapFactory 解不出来：按计划重试一次，再失败就显示“加载失败”。 */
+internal class ImageDecodeFailure : Exception()
+
+private val TRANSIENT_IMAGE_ERROR_CODES = setOf(
+    "UPSTREAM_UNAVAILABLE",
+    "UPSTREAM_RATE_LIMIT",
+    "UPSTREAM_TLS",
+    "DNS_ERROR",
+    "EMPTY_RESPONSE",
+    "BAD_REDIRECT",
+)
+
+/** 图片请求是否值得自动重试一次：取消与永久错误（格式/主机/404 等）不重试。 */
+internal fun isTransientImageError(error: Throwable): Boolean = when (error) {
+    is CancellationException -> false
+    is ImageDecodeFailure -> true
+    is Wenku8Exception -> error.code in TRANSIENT_IMAGE_ERROR_CODES
+    is IOException -> true
+    else -> false
 }
 
 /**

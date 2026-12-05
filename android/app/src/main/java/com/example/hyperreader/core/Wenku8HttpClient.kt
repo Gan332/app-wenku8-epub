@@ -123,14 +123,38 @@ class Wenku8HttpClient(private val cacheDirectory: File, private val sessionCook
         }
     }
 
-    suspend fun downloadImage(url: String, referer: String, jobId: String, name: String): DownloadedResource = withContext(Dispatchers.IO) {
-        val result = execute(url, jobId, 30 * 1024 * 1024, referer, image = true)
+    suspend fun downloadImage(
+        url: String,
+        referer: String,
+        jobId: String,
+        name: String,
+        mode: HttpRateLimiter.Mode = HttpRateLimiter.Mode.BATCH,
+    ): DownloadedResource = withContext(Dispatchers.IO) {
+        val result = execute(url, jobId, 30 * 1024 * 1024, referer, mode, image = true)
         val type = detectImage(result.bytes, result.contentType) ?: throw Wenku8Exception("不支持的图片格式。", "UNSUPPORTED_IMAGE")
         val safeJob = jobId.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val directory = File(cacheDirectory, safeJob).apply { mkdirs() }
         val target = File(directory, "${name.replace(Regex("[^A-Za-z0-9_-]"), "_")}-${System.currentTimeMillis()}.${type.extension}")
         FileOutputStream(target).use { it.write(result.bytes) }
         DownloadedResource(target.absolutePath, type.mime, type.extension, target.length())
+    }
+
+    /**
+     * 直接返回图片字节，供内存/磁盘缓存使用，不再落临时文件。
+     *
+     * 与 [downloadImage] 共用同一套图片请求、白名单、限流与格式校验；UI 图片
+     * （封面、在线阅读插图）传 [HttpRateLimiter.Mode.INTERACTIVE]，导出保持默认
+     * [HttpRateLimiter.Mode.BATCH] 的 1 秒/请求节奏。
+     */
+    suspend fun fetchImageBytes(
+        url: String,
+        jobId: String,
+        referer: String? = null,
+        mode: HttpRateLimiter.Mode = HttpRateLimiter.Mode.BATCH,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val result = execute(url, jobId, 30 * 1024 * 1024, referer, mode, image = true)
+        detectImage(result.bytes, result.contentType) ?: throw Wenku8Exception("不支持的图片格式。", "UNSUPPORTED_IMAGE")
+        result.bytes
     }
 
     fun cancelJob(jobId: String) {
