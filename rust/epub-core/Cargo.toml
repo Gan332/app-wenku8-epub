@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-jni = "0.21"
+jni = "0.22"
 # 章节 HTML → 内容块。scraper（ISC）底层是 html5ever（MIT/Apache-2.0），
 # 与 Jsoup 使用同一套 HTML5 树构建规则；关闭默认 feature 只留解析能力，
 # 不引入 CLI/错误收集等无用代码。非 CDN/字体依赖，不影响 Android 打包。
