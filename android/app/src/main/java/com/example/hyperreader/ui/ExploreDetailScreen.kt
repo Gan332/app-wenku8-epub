@@ -185,7 +185,9 @@ fun ExploreDetailScreen(
                     item(key = "tags") {
                         StudioPanel("作品标签") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
-                                items(tags) { tag -> TextButton(text = tag, onClick = { onTagClick(tag) }) }
+                                items(tags) { tag ->
+                                    StudioChip(label = tag, selected = false, onClick = { onTagClick(tag) })
+                                }
                             }
                         }
                     }

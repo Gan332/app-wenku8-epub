@@ -351,36 +351,12 @@ private fun ExploreFilterRow(
         horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
     ) {
         itemsIndexed(ExploreExpandedFilter.entries, key = { _, filter -> filter.name }) { _, filter ->
-            val active = filter == selected
-            val count = counts[filter] ?: 0
-            Box(
-                modifier = Modifier
-                    .heightIn(min = UiDimens.touchMin)
-                    .clip(RoundedCornerShape(UiDimens.panelCorner))
-                    .background(
-                        if (active) MiuixTheme.colorScheme.surfaceContainerHigh
-                        else MiuixTheme.colorScheme.surfaceContainer,
-                    )
-                    .border(
-                        BorderStroke(
-                            UiDimens.hairline,
-                            if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.55f)
-                            else MiuixTheme.colorScheme.outline.copy(alpha = 0.2f),
-                        ),
-                        RoundedCornerShape(UiDimens.panelCorner),
-                    )
-                    .clickable { onSelect(filter) }
-                    .padding(horizontal = UiDimens.spaceM, vertical = UiDimens.spaceS),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    // 计数让筛选条本身说明「点下去有没有结果」；总数 0 时不画无意义的 0。
-                    if (total > 0) "${filter.label} · $count" else filter.label,
-                    fontSize = UiDimens.caption,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                )
-            }
+            StudioChip(
+                // 计数让筛选条本身说明「点下去有没有结果」；总数 0 时不画无意义的 0。
+                label = if (total > 0) "${filter.label} · ${counts[filter] ?: 0}" else filter.label,
+                selected = filter == selected,
+                onClick = { onSelect(filter) },
+            )
         }
     }
 }

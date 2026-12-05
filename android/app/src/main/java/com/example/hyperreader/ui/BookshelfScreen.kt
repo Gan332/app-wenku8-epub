@@ -212,10 +212,10 @@ fun BookshelfScreen(
                             horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
                         ) {
                             ShelfQuickFilter.entries.forEach { option ->
-                                TextButton(
-                                    text = if (option == quickFilter) "✓ ${option.label}" else option.label,
+                                StudioChip(
+                                    label = option.label,
+                                    selected = option == quickFilter,
                                     onClick = { quickFilterName = option.name },
-                                    modifier = Modifier.heightIn(min = UiDimens.touchMin),
                                 )
                             }
                         }
@@ -252,20 +252,16 @@ fun BookshelfScreen(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
                         ) {
-                            TextButton(
-                                text = if (activeTag == null) "✓ 全部" else "全部",
+                            StudioChip(
+                                label = "全部",
+                                selected = activeTag == null,
                                 onClick = { tagFilterName = "" },
-                                modifier = Modifier.heightIn(min = UiDimens.touchMin),
                             )
                             tagIndex.forEach { tag ->
-                                TextButton(
-                                    text = if (activeTag == tag.name) {
-                                        "✓ #${tag.name} ${tag.count}"
-                                    } else {
-                                        "#${tag.name} ${tag.count}"
-                                    },
+                                StudioChip(
+                                    label = "#${tag.name} ${tag.count}",
+                                    selected = activeTag == tag.name,
                                     onClick = { tagFilterName = tag.name },
-                                    modifier = Modifier.heightIn(min = UiDimens.touchMin),
                                 )
                             }
                         }

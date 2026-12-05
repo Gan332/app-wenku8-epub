@@ -33,7 +33,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -41,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.hyperreader.core.Wenku8Endpoint
 import com.example.hyperreader.BuildConfig
 import com.example.hyperreader.MessageCard
+import com.example.hyperreader.R
 import com.example.hyperreader.settings.AppThemeMode
 import com.example.hyperreader.settings.AppThemeSettings
 import com.example.hyperreader.settings.BookSource
@@ -54,6 +57,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ColorPicker
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.TabRow
@@ -85,14 +89,15 @@ private enum class SettingsCategory(val title: String, val summary: String, val 
     ABOUT("关于", "版本、数据来源与使用边界", SettingsSection.ABOUT),
 }
 
-private val SettingsCategory.glyph: String
+/** 分类行与宽屏侧栏共用同一枚 24dp 单色图标（与 KernelSU 参考实现一致）。 */
+private val SettingsCategory.iconRes: Int
     get() = when (this) {
-        SettingsCategory.ACCOUNT -> "人"
-        SettingsCategory.READING -> "读"
-        SettingsCategory.APPEARANCE -> "色"
-        SettingsCategory.NETWORK -> "网"
-        SettingsCategory.DATA -> "存"
-        SettingsCategory.ABOUT -> "i"
+        SettingsCategory.ACCOUNT -> R.drawable.account_circle_24px
+        SettingsCategory.READING -> R.drawable.auto_stories_24px
+        SettingsCategory.APPEARANCE -> R.drawable.palette_24px
+        SettingsCategory.NETWORK -> R.drawable.alt_route_24px
+        SettingsCategory.DATA -> R.drawable.save_24px
+        SettingsCategory.ABOUT -> R.drawable.info_24px
     }
 
 /** 索引页的分组（Kazumi `_SettingsGroup`）。 */
@@ -220,16 +225,9 @@ private fun SettingsOverview(state: StudioUiState, viewModel: StudioViewModel) {
                 LazyColumn(
                     state = overviewListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = UiDimens.spaceS, bottom = UiDimens.spaceXL + LocalFloatingBarInset.current),
-                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceL),
+                    contentPadding = PaddingValues(top = UiDimens.spaceM, bottom = UiDimens.spaceXL + LocalFloatingBarInset.current),
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
                 ) {
-                    item(key = "settings-hero") {
-                        StudioHero(
-                            kicker = "MAKE IT YOURS",
-                            title = "把阅读调到最舒服",
-                            description = "主题、排版、网络与本地数据都收在这里。修改会即时保存，不需要额外确认。",
-                        )
-                    }
                     if (!wide) {
                         // 页名由顶栏给（PageChrome，0.19.0-alpha05）：页内不再重复画「设置」大标题
                         // 与同义图标槽；窄屏只保留「分类」抽屉入口。
@@ -257,7 +255,7 @@ private fun SettingsOverview(state: StudioUiState, viewModel: StudioViewModel) {
                                 text = groupTitle,
                                 textColor = secondaryTextColor(),
                                 insideMargin = PaddingValues(
-                                    horizontal = UiDimens.spaceXS,
+                                    horizontal = UiDimens.pagePadding,
                                     vertical = UiDimens.spaceXXS,
                                 ),
                             )
@@ -266,10 +264,8 @@ private fun SettingsOverview(state: StudioUiState, viewModel: StudioViewModel) {
                         // LNR `SettingsCategory` 就是这个形状 —— 16dp 圆角容器 + 2dp 行距。
                         item(key = "groupcard-$groupTitle") {
                             Card(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = UiDimens.spaceXS),
-                                cornerRadius = UiDimens.heroCorner,
+                                Modifier.fillMaxWidth(),
+                                cornerRadius = LnrDimens.settingsGroupCorner,
                                 insideMargin = PaddingValues(UiDimens.spaceXS),
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXXS)) {
@@ -277,7 +273,7 @@ private fun SettingsOverview(state: StudioUiState, viewModel: StudioViewModel) {
                                         SettingsEntryRow(
                                             title = category.title,
                                             summary = category.summary,
-                                            glyph = category.glyph,
+                                            iconRes = category.iconRes,
                                             onClick = { viewModel.openSettingsSection(category.section) },
                                         )
                                     }
@@ -287,13 +283,13 @@ private fun SettingsOverview(state: StudioUiState, viewModel: StudioViewModel) {
                                         SettingsEntryRow(
                                             title = "配置备份",
                                             summary = "主题与阅读器设置的备份与迁移。",
-                                            glyph = "备",
+                                            iconRes = R.drawable.save_24px,
                                             onClick = { viewModel.openSettingsSection(SettingsSection.CONFIG) },
                                         )
                                         SettingsEntryRow(
                                             title = "阅读统计",
                                             summary = "阅读时长、连续天数与每本书排行。",
-                                            glyph = "时",
+                                            iconRes = R.drawable.timer_24px,
                                             onClick = { viewModel.openSettingsSection(SettingsSection.STATISTICS) },
                                         )
                                     }
@@ -321,7 +317,7 @@ private fun SettingsOverview(state: StudioUiState, viewModel: StudioViewModel) {
                                         SettingsEntryRow(
                                             title = "导出记录",
                                             summary = "历史导出任务，可保存或分享已生成的 EPUB。",
-                                            glyph = "记",
+                                            iconRes = R.drawable.output_24px,
                                             onClick = { viewModel.setShowJobHistory(true) },
                                         )
                                     }
@@ -354,27 +350,21 @@ private fun SettingsOverview(state: StudioUiState, viewModel: StudioViewModel) {
  * 行内边距与组卡内边距相加后回到标准的 16dp。
  */
 @Composable
-private fun SettingsEntryRow(title: String, summary: String, glyph: String, onClick: () -> Unit) {
+private fun SettingsEntryRow(title: String, summary: String, iconRes: Int, onClick: () -> Unit) {
     ArrowPreference(
         title = title,
         summary = summary,
         onClick = onClick,
         insideMargin = PreferenceRowMargin,
         startAction = {
-            Box(
+            Icon(
+                imageVector = ImageVector.vectorResource(iconRes),
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier
-                    .size(UiDimens.settingGlyph)
-                    .clip(RoundedCornerShape(UiDimens.cardCorner))
-                    .background(MiuixTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    glyph,
-                    color = MiuixTheme.colorScheme.primary,
-                    fontSize = UiDimens.caption,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+                    .padding(end = UiDimens.spaceXS)
+                    .size(UiDimens.indicator),
+            )
         },
     )
 }
@@ -391,6 +381,7 @@ private fun SettingsRail(current: SettingsCategory?, onSelect: (SettingsCategory
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = UiDimens.touchMin)
                         .clip(RoundedCornerShape(UiDimens.panelCorner))
                         .background(
                             if (selected) MiuixTheme.colorScheme.surfaceContainerHigh
@@ -401,20 +392,12 @@ private fun SettingsRail(current: SettingsCategory?, onSelect: (SettingsCategory
                     horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(UiDimens.settingGlyph)
-                            .clip(RoundedCornerShape(UiDimens.cardCorner))
-                            .background(MiuixTheme.colorScheme.surfaceContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            category.glyph,
-                            fontSize = UiDimens.captionSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
+                    Icon(
+                        imageVector = ImageVector.vectorResource(category.iconRes),
+                        contentDescription = null,
+                        tint = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(UiDimens.indicator),
+                    )
                     Text(
                         category.title,
                         fontSize = UiDimens.caption,
@@ -1298,7 +1281,7 @@ private fun PreferencePanel(content: @Composable ColumnScope.() -> Unit) {
 internal fun SectionTitle(text: String) = SmallTitle(
     text = text,
     insideMargin = PaddingValues(
-        horizontal = UiDimens.spaceXS,
+        horizontal = UiDimens.pagePadding,
         vertical = UiDimens.spaceXXS,
     ),
 )

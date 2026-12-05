@@ -3,6 +3,7 @@ package com.example.hyperreader.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -146,6 +148,48 @@ fun StudioPanel(
         Column(
             verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
             content = content,
+        )
+    }
+}
+
+/**
+ * 统一的可点击胶囊标签（书架的快捷筛选/标签、探索的本地筛选共用）。
+ *
+ * 选中态只靠底色、细描边与主色文字区分，不再在文案里塞 `✓`：
+ * 勾选符号会改变文本宽度，横向滚动时标签会左右跳动，也与 KernelSU
+ * 参考实现的中性胶囊观感不一致。
+ */
+@Composable
+fun StudioChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    val shape = RoundedCornerShape(UiDimens.panelCorner)
+    Box(
+        modifier = modifier
+            .heightIn(min = UiDimens.touchMin)
+            .clip(shape)
+            .background(if (selected) colors.surfaceContainerHigh else colors.surfaceContainer)
+            .border(
+                BorderStroke(
+                    UiDimens.hairline,
+                    if (selected) colors.primary.copy(alpha = 0.55f)
+                    else colors.outline.copy(alpha = 0.2f),
+                ),
+                shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = UiDimens.spaceM, vertical = UiDimens.spaceS),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = UiDimens.caption,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) colors.primary else colors.onSurface,
         )
     }
 }

@@ -123,9 +123,6 @@ object UiDimens {
     /** 浮动底部导航栏阴影。 */
     val navElevation: Dp = 8.dp
 
-    /** 设置分类行左侧字标尺寸。 */
-    val settingGlyph: Dp = 36.dp
-
     val indicator: Dp = 24.dp
 
     /** 线性进度条厚度（阅读统计按书籍时长共用）。 */
