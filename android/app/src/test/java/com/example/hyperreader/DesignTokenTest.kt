@@ -196,6 +196,15 @@ class DesignTokenTest {
         assertEquals("探索书卡封面内缩", 4.dp, LnrDimens.exploreCoverInset)
         assertEquals("探索书卡间距", 4.dp, LnrDimens.exploreCardGap)
         assertEquals("探索书行下留白", 12.dp, LnrDimens.exploreRowBottomPadding)
+        // —— 书籍详情（LNR BookDetailScreen / BookCardBlock / QuickOperationsBlock）——
+        assertEquals("详情封面宽", 122.dp, LnrDimens.detailCoverWidth)
+        assertEquals("详情封面高", 178.dp, LnrDimens.detailCoverHeight)
+        assertEquals("详情主视觉间距", 16.dp, LnrDimens.detailHeroGap)
+        assertEquals("详情主视觉纵向内边距", 20.dp, LnrDimens.detailHeroVerticalPadding)
+        assertEquals("详情快速操作高度", 72.dp, LnrDimens.detailQuickActionHeight)
+        assertEquals("详情快速操作图标", 18.dp, LnrDimens.detailQuickActionIcon)
+        assertEquals("详情卷头箭头", 16.dp, LnrDimens.detailChevron)
+        assertEquals("详情悬浮按钮边距", 28.dp, LnrDimens.detailFabInset)
     }
 
     /**

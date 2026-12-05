@@ -442,6 +442,10 @@ private fun StudioApp(
                     detail = state.exploreDetail,
                     loading = state.exploreDetailLoading,
                     error = state.exploreDetailError,
+                    // 加入/阅读态由宿主实时算：加书架成功后按钮立即变「已在书架」，
+                    // 有进度时悬浮按钮显示「继续阅读」。
+                    onShelf = state.bookshelf.any { it.bookId == (state.exploreDetailId ?: state.exploreDetailSeed?.id.orEmpty()) },
+                    hasReadingProgress = readingProgress.containsKey(state.exploreDetailId ?: state.exploreDetailSeed?.id.orEmpty()),
                     // 返回由顶栏图标 + 系统返回键给（PageChrome），页面不再自带返回按钮；
                     // 这个回调保留只为让详情页仍可独立复用。
                     onBack = viewModel::closeExploreDetail,

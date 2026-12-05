@@ -39,7 +39,7 @@ pub extern "system" fn Java_com_example_hyperreader_reader_EpubNative_parse<'cal
 ) -> JString<'caller> {
     let outcome = unowned_env.with_env(|env| -> Result<JString<'caller>, Error> {
         let path: String = path.try_to_string(env)?;
-        let json = parse_epub(&path, strip_cjk_gaps != 0).and_then(|v| {
+        let json = parse_epub(&path, strip_cjk_gaps).and_then(|v| {
             serde_json::to_string(&v).map_err(|e| format!("serialize: {e}"))
         });
         match json {

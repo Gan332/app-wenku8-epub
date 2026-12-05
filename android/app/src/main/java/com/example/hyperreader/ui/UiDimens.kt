@@ -277,6 +277,32 @@ object LnrDimens {
     /** 书行与下方分割线之间的距离（LNR `padding(bottom = 12.dp)`）。 */
     val exploreRowBottomPadding = 12.dp
 
+    // —— 书籍详情（LNR BookDetailScreen / BookCardBlock / QuickOperationsBlock）——
+
+    /** 详情页主视觉封面宽（LNR Cover 122x178）。 */
+    val detailCoverWidth = 122.dp
+
+    /** 详情页主视觉封面高。 */
+    val detailCoverHeight = 178.dp
+
+    /** 主视觉封面与文字栏之间的间距（LNR BookCardBlock 的 16dp）。 */
+    val detailHeroGap = 16.dp
+
+    /** 主视觉块上下内边距（LNR BookCardBlock 纵向 20dp）。 */
+    val detailHeroVerticalPadding = 20.dp
+
+    /** 快速操作按钮高度（LNR QuickOperationsBlock 每个按钮 72dp）。 */
+    val detailQuickActionHeight = 72.dp
+
+    /** 快速操作按钮图标尺寸。 */
+    val detailQuickActionIcon = 18.dp
+
+    /** 卷头展开/收起箭头尺寸。 */
+    val detailChevron = 16.dp
+
+    /** 右下角「开始阅读 / 继续阅读」悬浮按钮离边距离。 */
+    val detailFabInset = 28.dp
+
     // —— 纵版封面（阅读首页小卡）——
 
     /** 纵版封面圆角（LNR `Cover(rounded = 6.dp)`）。 */
