@@ -371,11 +371,14 @@ fun ReadingHeatmap(
                 }
             }
             // 绘制与点击共用一个 Canvas：命中测试的尺寸换算与绘制用的是同一组 dp，保证所见即所点。
+            // horizontalScroll 必须在外层：Canvas 本身是 Spacer，它把内容宽度（maxWidth）当自己的
+            // 宽度，若滚动在内层，它先被视口的有界宽度约束，再作为滚动容器又会以无限宽测量内层
+            // Canvas，结果画布宽 0，整张网格只剩左侧星期标签。
             Canvas(
                 Modifier
+                    .horizontalScroll(scrollState)
                     .width(gridContentWidth(grid.weeks.size))
                     .height(GridHeight)
-                    .horizontalScroll(scrollState)
                     .pointerInput(grid) {
                         val cellPx = CellSize.toPx()
                         val gapPx = CellGap.toPx()

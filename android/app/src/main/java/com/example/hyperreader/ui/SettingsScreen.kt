@@ -384,7 +384,7 @@ private fun SettingsRail(current: SettingsCategory?, onSelect: (SettingsCategory
                         .heightIn(min = UiDimens.touchMin)
                         .clip(RoundedCornerShape(UiDimens.panelCorner))
                         .background(
-                            if (selected) MiuixTheme.colorScheme.surfaceContainerHigh
+                            if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
                             else Color.Transparent,
                         )
                         .clickable { onSelect(category) }
@@ -1198,7 +1198,7 @@ private fun AboutSection(state: StudioUiState, viewModel: StudioViewModel) {
                     Text(message, fontSize = UiDimens.captionSmall, color = secondaryTextColor())
                 }
                 Text(
-                    "正式版从项目 GitHub Release 获取，CI 通道从 ci-latest 的 Actions 产物获取；APK 经 gh-proxy.org 前缀下载，下载后由系统安装器完成安装；不会携带 wenku8 会话。",
+                    "正式版从项目 GitHub Release 获取，CI 通道从 ci-latest 的 Actions 产物获取；CI 包会与发布说明的 SHA-256 比对，下载后再校验一次；APK 经 gh-proxy.org 前缀下载，由系统安装器完成安装；不会携带 wenku8 会话。",
                     fontSize = UiDimens.captionSmall,
                     color = tertiaryTextColor(),
                 )

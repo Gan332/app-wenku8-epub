@@ -1,37 +1,27 @@
 package com.example.hyperreader.ui
 
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 分区标题行：左侧标题，右侧可选操作。
  *
- * 此前有三份同义实现（探索页 `SectionHeader`、阅读首页 `SectionHeaderText`、
- * 设置页 `SectionTitle`），字号都是 `UiDimens.section`、字重都是 Bold，但只有探索页那份
- * 支持行尾操作、行高也不一致（另两份没有 48dp 下限）。合并成一份：
- * 需要行尾操作就传 [trailing]；行尾有按钮的行（如「本地书目」的「更新缓存」）
- * 需要 48dp 行高才够触摸目标，纯文字标题则不需要，故由 [minRowHeight] 显式区分。
+ * 对齐 KernelSU Style UI Kit 的扁平分区标题：不再在标题前画一条主题色竖条，
+ * 层级只由字号、字重与次级色表达。行尾有按钮时（如「本地书目」的「更新缓存」）
+ * 需要 48dp 行高才够触摸目标，纯文字标题则由 [minRowHeight] 显式区分。
  */
 @Composable
 internal fun SectionHeader(
     title: String,
-    minRowHeight: Boolean = true,
+    minRowHeight: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -40,20 +30,12 @@ internal fun SectionHeader(
             .then(if (minRowHeight) Modifier.heightIn(min = UiDimens.touchMin) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .width(4.dp)
-                .height(18.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(MiuixTheme.colorScheme.primary),
-        )
-        Spacer(Modifier.width(UiDimens.spaceS))
         Text(
             title,
             modifier = Modifier.weight(1f),
             style = MiuixTheme.textStyles.headline2,
             fontWeight = FontWeight.SemiBold,
-            color = MiuixTheme.colorScheme.onBackground,
+            color = secondaryTextColor(),
         )
         trailing?.invoke()
     }

@@ -1,15 +1,16 @@
-//! EPUB 结构解析（手写，语义窄）。
+//! EPUB 解析核心（手写结构解析 + HTML → 内容块）。
 //!
-//! 只做四件简单事：`container.xml` → 包路径、`OPF` → manifest/spine、
+//! 结构部分只做四件简单事：`container.xml` → 包路径、`OPF` → manifest/spine、
 //! `nav.xhtml`/`toc.ncx` → 章节标题映射、按 spine 读出每章 HTML。
 //!
-//! **HTML → 内容块不在此处**：仍由 Kotlin 侧 Jsoup（`parseBlocks`）处理，
-//! 保证两条路径行为一致、现有测试全部有效。
+//! **HTML → 内容块由 [crate::blocks] 完成**（html5ever/scraper），与 Kotlin 侧
+//! Jsoup `parseBlocks` 的 legacy 实现逐点对齐；任何结构解析失败仍返回 `Err` →
+//! JNI 层返回 null → Kotlin 回退完整 legacy 路径。
 //!
 //! 解析目标语义与 Kotlin `EpubReaderRepository` 的 legacy 实现逐点对齐
 //! （路径归一化、toc 查找、标题 fallback），并有等价性测试锁定。
-//! 任何解析失败都返回 `Err` → JNI 层返回 null → Kotlin 回退 legacy 路径。
 
+use crate::blocks::{parse_blocks, NativeBlock};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs::File;
@@ -37,11 +38,11 @@ pub struct NativeChapter {
     pub title: String,
     /// 相对 zip 根的完整章节路径（已归一化），如 `EPUB/text/chapter-0001.xhtml`。
     pub href: String,
-    /// 章节原始 HTML（不解析，交给 Kotlin Jsoup）。
-    pub html: String,
+    /// HTML 解析后的内容块；图片路径已按 [NativeChapter::href] 归一化。
+    pub blocks: Vec<NativeBlock>,
 }
 
-pub fn parse_epub(path: &str) -> Result<NativeEpub, String> {
+pub fn parse_epub(path: &str, strip_cjk_gaps: bool) -> Result<NativeEpub, String> {
     let file = File::open(path).map_err(|e| format!("open: {e}"))?;
     let mut zip = ZipArchive::new(file).map_err(|e| format!("zip: {e}"))?;
 
@@ -106,11 +107,12 @@ pub fn parse_epub(path: &str) -> Result<NativeEpub, String> {
         let title = toc.get(&href)
             .cloned()
             .unwrap_or_else(|| basename(&href));
+        let blocks = parse_blocks(&html, &href, strip_cjk_gaps);
         chapters.push(NativeChapter {
             id: item.id.clone(),
             title,
             href,
-            html,
+            blocks,
         });
     }
     if chapters.is_empty() {
@@ -212,7 +214,7 @@ fn normalize(path: &str) -> String {
     out.join("/")
 }
 
-fn resolve_path(base_dir: &str, href: &str) -> String {
+pub(crate) fn resolve_path(base_dir: &str, href: &str) -> String {
     if href.starts_with('/') {
         return normalize(href);
     }

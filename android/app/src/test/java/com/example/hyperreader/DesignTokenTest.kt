@@ -37,6 +37,13 @@ class DesignTokenTest {
     }
 
     @Test
+    fun heroAndPanelCornersStayInSync() {
+        // KernelSU 参考实现只有一层卡片圆角：主视觉 / 空态 / 继续阅读与普通浮层
+        // 必须共用 16dp，避免详情页又出现一个大圆角特例。
+        assertEquals("主视觉与普通面板圆角必须一致", UiDimens.panelCorner, UiDimens.heroCorner)
+    }
+
+    @Test
     fun readerUiHasNoHardcodedSizes() {
         // 阅读器界面只允许通过 ReaderDimens 表达尺寸；裸 `12.dp` 一律视为回归。
         // 唯一豁免是 `0.dp`（页与页零间距，表达「不要间距」而非某个设计值）。

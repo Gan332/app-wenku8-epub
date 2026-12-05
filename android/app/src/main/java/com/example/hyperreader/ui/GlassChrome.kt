@@ -51,10 +51,7 @@ fun rememberFloatingBarInset(): Dp {
 fun rememberChromeBackdrop(enabled: Boolean): LayerBackdrop? {
     if (!enabled || !isRenderEffectSupported()) return null
     val surfaceColor = MiuixTheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    return rememberLayerBackdrop(backgroundColor = surfaceColor)
 }
 
 /**

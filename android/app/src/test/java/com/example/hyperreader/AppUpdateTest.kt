@@ -1,6 +1,7 @@
 package com.example.hyperreader
 
 import com.example.hyperreader.core.AppVersion
+import com.example.hyperreader.core.parseApkSha256
 import com.example.hyperreader.core.parseAppReleases
 import com.example.hyperreader.core.proxyDownloadUrl
 import com.example.hyperreader.core.selectLatestAppRelease
@@ -79,6 +80,27 @@ class AppUpdateTest {
 
         assertTrue(releases.isEmpty())
         assertNull(selectLatestAppRelease(releases, "0.19.0"))
+    }
+
+    @Test
+    fun ciReleaseNotesExposeReleaseApkSha256() {
+        val body = """
+            **本包由 CI 自动发布，不是正式版本。**
+
+            **校验（SHA-256）**
+
+            ```text
+            973d52295a2c476d386fd376c430ea87f18a04d32f3d078e1d0c5643742a0fab  app-release.apk
+            b8f9c2f2b7bbbf284c68cbfbe2ab15fad62ee7816c1a62a2e481da148ec30f1b  app-debug.apk
+            ```
+        """.trimIndent()
+
+        assertEquals(
+            "973d52295a2c476d386fd376c430ea87f18a04d32f3d078e1d0c5643742a0fab",
+            parseApkSha256(body),
+        )
+        assertNull("没有哈希时不能误判", parseApkSha256("**本包由 CI 自动发布**"))
+        assertNull("只有 debug 哈希时不能当成 release", parseApkSha256("973d52295a2c476d386fd376c430ea87f18a04d32f3d078e1d0c5643742a0fab  app-debug.apk"))
     }
 
     @Test

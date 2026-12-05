@@ -103,11 +103,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -150,19 +152,20 @@ import com.xyreader.ui.CapsuleTab
 import com.xyreader.ui.NovelSpacingControls
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Favorites
-import top.yukonga.miuix.kmp.icon.extended.FavoritesFill
-import top.yukonga.miuix.kmp.icon.extended.ListView
-import top.yukonga.miuix.kmp.icon.extended.Lock
-import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.icon.extended.Tune
-import top.yukonga.miuix.kmp.icon.extended.Unlock
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Favorites
+import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
+import top.yukonga.miuix.kmp.icon.symbol.ListView
+import top.yukonga.miuix.kmp.icon.symbol.Lock
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Tune
+import top.yukonga.miuix.kmp.icon.symbol.Unlock
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -949,14 +952,14 @@ private fun ReaderPagerArea(
             ) {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Back,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
                         contentDescription = "返回",
                         tint = Color.White,
                     )
                 }
                 IconButton(onClick = onOpenDirectory) {
                     Icon(
-                        imageVector = MiuixIcons.ListView,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ListView),
                         contentDescription = "目录",
                         tint = Color.White,
                     )
@@ -1006,13 +1009,13 @@ private fun ReaderPagerArea(
                 IconButton(onClick = viewModel::toggleFavorite) {
                     if (favorite) {
                         Icon(
-                            imageVector = MiuixIcons.FavoritesFill,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.FavoritesFill),
                             contentDescription = "取消收藏",
                             tint = MiuixTheme.colorScheme.tertiaryContainer,
                         )
                     } else {
                         Icon(
-                            imageVector = MiuixIcons.Favorites,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Favorites),
                             contentDescription = "加入收藏",
                             tint = Color.White,
                         )
@@ -1143,53 +1146,53 @@ private fun ReaderPagerArea(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ReaderBarIconButton(
-                        icon = MiuixIcons.ChevronBackward,
+                        icon = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
                         desc = "上一章",
                         enabled = prevEnabled,
                         modifier = Modifier.widthIn(min = ReaderDimens.touchMin).heightIn(min = ReaderDimens.touchMin),
                         onClick = { prevTarget?.let { turnTo(it) } },
                     )
                     ReaderBarIconButton(
-                        icon = ImageVector.vectorResource(R.drawable.lightbulb_24px),
+                        icon = rememberVectorPainter(ImageVector.vectorResource(R.drawable.lightbulb_24px)),
                         desc = "亮度",
                         selected = barMode == "brightness",
                         modifier = Modifier.widthIn(min = ReaderDimens.touchMin).heightIn(min = ReaderDimens.touchMin),
                         onClick = { barMode = if (barMode == "brightness") "page" else "brightness" },
                     )
                     ReaderBarIconButton(
-                        icon = MiuixIcons.Tune,
+                        icon = rememberSymbolPainter(MiuixIcons.Symbol.Tune),
                         desc = "阅读设置",
                         modifier = Modifier.widthIn(min = ReaderDimens.touchMin).heightIn(min = ReaderDimens.touchMin),
                         onClick = { showSettings = true },
                     )
                     ReaderBarIconButton(
-                        icon = ImageVector.vectorResource(R.drawable.outline_bookmark_24px),
+                        icon = rememberVectorPainter(ImageVector.vectorResource(R.drawable.outline_bookmark_24px)),
                         desc = "添加书签",
                         modifier = Modifier.widthIn(min = ReaderDimens.touchMin).heightIn(min = ReaderDimens.touchMin),
                         onClick = { viewModel.addBookmark(currentPage) },
                     )
                     if (isTextNovel) {
                         ReaderBarIconButton(
-                            icon = MiuixIcons.Search,
+                            icon = rememberSymbolPainter(MiuixIcons.Symbol.Search),
                             desc = "页内搜索",
                             modifier = Modifier.widthIn(min = ReaderDimens.touchMin).heightIn(min = ReaderDimens.touchMin),
                             onClick = { showSearchSheet = true },
                         )
                         ReaderBarIconButton(
-                            icon = MiuixIcons.Copy,
+                            icon = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
                             desc = "复制文字",
                             modifier = Modifier.widthIn(min = ReaderDimens.touchMin).heightIn(min = ReaderDimens.touchMin),
                             onClick = { showCopyDialog = true },
                         )
                     }
                     ReaderBarIconButton(
-                        icon = MiuixIcons.ListView,
+                        icon = rememberSymbolPainter(MiuixIcons.Symbol.ListView),
                         desc = "目录",
                         modifier = Modifier.widthIn(min = ReaderDimens.touchMin).heightIn(min = ReaderDimens.touchMin),
                         onClick = onOpenDirectory,
                     )
                     ReaderBarIconButton(
-                        icon = MiuixIcons.ChevronForward,
+                        icon = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                         desc = "下一章",
                         enabled = nextTarget != null,
                         modifier = Modifier.widthIn(min = ReaderDimens.touchMin).heightIn(min = ReaderDimens.touchMin),
@@ -1240,7 +1243,7 @@ private fun ReaderPagerArea(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = MiuixIcons.Unlock,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Unlock),
                         contentDescription = "锁定手势（防误触）",
                         tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                         modifier = Modifier.size(ReaderDimens.iconSm),
@@ -1272,7 +1275,7 @@ private fun ReaderPagerArea(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = MiuixIcons.Lock,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Lock),
                         contentDescription = "解锁手势",
                         tint = MiuixTheme.colorScheme.onSurface,
                     )
@@ -1550,7 +1553,7 @@ private fun ChapterSearchHitContent(hit: com.xyreader.core.ChapterSearchHit) {
 /** 底部工具栏功能按钮：等宽布局 + 白色图标（禁用时降透明度；选中时用主色高亮） */
 @Composable
 private fun ReaderBarIconButton(
-    icon: ImageVector,
+    icon: Painter,
     desc: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1559,7 +1562,7 @@ private fun ReaderBarIconButton(
 ) {
     IconButton(onClick = onClick, enabled = enabled, modifier = modifier) {
         Icon(
-            imageVector = icon,
+            painter = icon,
             contentDescription = desc,
             tint = when {
                 !enabled -> Color.White.copy(alpha = 0.38f)
@@ -2056,7 +2059,7 @@ private fun DirectoryDialog(
                 ) {
                     IconButton(onClick = onDismiss) {
                         Icon(
-                            imageVector = MiuixIcons.Close,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
                             contentDescription = "关闭",
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
@@ -2237,7 +2240,7 @@ private fun BookmarkList(
                 )
                 IconButton(onClick = { onRemoveBookmark(bookmark.id) }) {
                     Icon(
-                        imageVector = MiuixIcons.Delete,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
                         contentDescription = "删除书签",
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )

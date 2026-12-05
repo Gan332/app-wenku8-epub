@@ -70,9 +70,10 @@ import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 /** 分组页签：翻页模式 / 页面 / 字体 */
 private val CONFIG_TABS = listOf("翻页模式", "页面", "字体")
@@ -107,7 +108,7 @@ fun ReaderConfigScreen(
                 color = Color.Transparent,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(MiuixIcons.Back, contentDescription = "返回")
+                        Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Back), contentDescription = "返回")
                     }
                 },
             )
@@ -472,7 +473,7 @@ private fun FontListCard(
                     trailing = {
                         IconButton(onClick = { onDeleteImported(file) }) {
                             Icon(
-                                MiuixIcons.Delete,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
                                 contentDescription = "删除字体",
                                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
@@ -484,7 +485,7 @@ private fun FontListCard(
             Spacer(Modifier.height(ReaderDimens.spaceXS))
             // MiuiX 没有 OutlinedButton，用普通 Button（内容为 RowScope 槽）
             Button(onClick = onImportClick, modifier = Modifier.fillMaxWidth()) {
-                Icon(MiuixIcons.Add, contentDescription = null, modifier = Modifier.size(ReaderDimens.iconSm))
+                Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Add), contentDescription = null, modifier = Modifier.size(ReaderDimens.iconSm))
                 Spacer(Modifier.width(ReaderDimens.spaceXS))
                 Text("导入字体（ttf / otf / ttc）")
             }

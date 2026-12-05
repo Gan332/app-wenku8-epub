@@ -1,32 +1,37 @@
-//! `epub-core`：EPUB 结构解析的 Rust 核心 + JNI 入口。
+//! `epub-core`：EPUB 解析核心 + JNI 入口。
 //!
 //! 职责边界（与 Kotlin 侧的契约）：
-//! - **Rust**：zip 遍历、container/OPF/nav/NCX 结构解析、按 spine 读出章节 HTML
-//! - **Kotlin**：HTML → 内容块（Jsoup，现有测试原样有效）、图片字节、渲染
+//! - **Rust**：zip 遍历、container/OPF/nav/NCX 结构解析、按 spine 读章节 HTML、
+//!   HTML → 内容块（html5ever/scraper，语义对齐 Jsoup legacy）
+//! - **Kotlin**：图片字节、渲染；仅在 native 不可用/失败时走完整 Jsoup legacy 回退
 //!
-//! JNI 入口 `EpubNative.parse` 返回 JSON（`{"packageDir", "chapters":[…]}`）；
-//! 任何失败返回 null，Kotlin 侧自动回退 legacy zip+Jsoup 路径 ——
-//! native 是加速路径，不是单点依赖。
+//! JNI 入口 `EpubNative.parse(path, stripCjkGaps)` 返回 JSON
+//! （`{"packageDir", "chapters":[{"blocks":[…]}]}`）；任何失败返回 null，
+//! Kotlin 侧自动回退 legacy zip+Jsoup 路径 —— native 是加速路径，不是单点依赖。
 
+mod blocks;
 mod parse;
 
+pub use blocks::NativeBlock;
 pub use parse::{parse_epub, NativeChapter, NativeEpub};
 
 use jni::objects::{JClass, JString};
+use jni::sys::jboolean;
 use jni::JNIEnv;
 
-/// JNI：`com.example.hyperreader.reader.EpubNative.parse(path): String?`
+/// JNI：`com.example.hyperreader.reader.EpubNative.parse(path, stripCjkGaps): String?`
 #[no_mangle]
 pub extern "system" fn Java_com_example_hyperreader_reader_EpubNative_parse(
     mut env: JNIEnv,
     _class: JClass,
     path: JString,
+    strip_cjk_gaps: jboolean,
 ) -> jni::sys::jstring {
     let Ok(path) = env.get_string(&path) else {
         return std::ptr::null_mut();
     };
     let path: String = path.into();
-    let json = parse_epub(&path).and_then(|v| {
+    let json = parse_epub(&path, strip_cjk_gaps != 0).and_then(|v| {
         serde_json::to_string(&v).map_err(|e| format!("serialize: {e}"))
     });
     match json {
@@ -130,7 +135,7 @@ mod tests {
     fn parses_structure_toc_and_chapters() {
         let f = Fixture::new("basic");
         let path = f.write(&base_files(), true);
-        let epub = parse_epub(path.to_str().unwrap()).expect("parse should succeed");
+        let epub = parse_epub(path.to_str().unwrap(), true).expect("parse should succeed");
 
         assert_eq!(epub.package_dir, "EPUB");
         assert_eq!(epub.chapters.len(), 2);
@@ -139,10 +144,20 @@ mod tests {
         // nav 标题（含全角空格）解析进 toc；href 为归一化全路径
         assert_eq!(c1.title, "第一章　开始");
         assert_eq!(c1.href, "EPUB/text/ch1.xhtml");
-        assert!(c1.html.contains("正文一"));
+        assert_eq!(
+            c1.blocks,
+            vec![NativeBlock::Paragraph {
+                text: "正文一".into()
+            }]
+        );
         // 第二章无 nav 条目 → fallback 文件名
         assert_eq!(epub.chapters[1].title, "ch2.xhtml");
-        assert!(epub.chapters[1].html.contains("正文二"));
+        assert_eq!(
+            epub.chapters[1].blocks,
+            vec![NativeBlock::Paragraph {
+                text: "正文二".into()
+            }]
+        );
     }
 
     #[test]
@@ -156,7 +171,7 @@ mod tests {
             ("EPUB/text/ch1.xhtml", CH1),
         ];
         let path = f.write(&files, true);
-        let epub = parse_epub(path.to_str().unwrap()).expect("parse should succeed");
+        let epub = parse_epub(path.to_str().unwrap(), true).expect("parse should succeed");
         assert_eq!(epub.chapters.len(), 1);
         assert_eq!(epub.chapters[0].title, "来自NCX的标题");
     }
@@ -166,23 +181,26 @@ mod tests {
         let f = Fixture::new("broken");
         let path = f.dir.join("bad.epub");
         fs::write(&path, "not a zip").unwrap();
-        assert!(parse_epub(path.to_str().unwrap()).is_err());
+        assert!(parse_epub(path.to_str().unwrap(), true).is_err());
         // 缺 container → Err（上层回退 Kotlin legacy）
         let files: Vec<(&str, &str)> = vec![("mimetype", "application/epub+zip")];
         let path = f.write(&files, true);
-        assert!(parse_epub(path.to_str().unwrap()).is_err());
+        assert!(parse_epub(path.to_str().unwrap(), true).is_err());
     }
 
     #[test]
     fn json_shape_matches_kotlin_contract() {
         let f = Fixture::new("json");
         let path = f.write(&base_files(), true);
-        let epub = parse_epub(path.to_str().unwrap()).unwrap();
+        let epub = parse_epub(path.to_str().unwrap(), true).unwrap();
         let json = serde_json::to_string(&epub).unwrap();
         // Kotlin NativeEpubJson 依赖这两个字段名
         assert!(json.contains("\"packageDir\":\"EPUB\""));
         assert!(json.contains("\"chapters\""));
         assert!(json.contains("\"href\":\"EPUB/text/ch1.xhtml\""));
+        assert!(json.contains("\"blocks\""));
+        assert!(json.contains("\"kind\":\"paragraph\""));
+        assert!(!json.contains("\"html\""));
     }
 
     #[test]

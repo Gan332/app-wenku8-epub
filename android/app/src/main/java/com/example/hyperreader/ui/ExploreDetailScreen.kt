@@ -6,9 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -292,7 +290,6 @@ private fun BookProfile(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.surfaceContainer)
-            .border(BorderStroke(UiDimens.hairline, colors.outline.copy(alpha = 0.16f)), shape)
             .padding(UiDimens.spaceL),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceL)) {

@@ -24,7 +24,8 @@ import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 /**
  * 探索页（LNR 复刻）：三个标签页 首页 / 全部 / 分类。
@@ -93,7 +94,7 @@ fun ExploreScreen(
                             onClick = { tagQuery.value = "" },
                             modifier = Modifier.size(UiDimens.touchMin),
                         ) {
-                            Icon(MiuixIcons.Close, contentDescription = "清空标签筛选")
+                            Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1), contentDescription = "清空标签筛选")
                         }
                     }
                 },

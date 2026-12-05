@@ -139,15 +139,16 @@
 
 ## MiuiX
 
-- **来源**：`top.yukonga.miuix.kmp`（`miuix-ui` / `miuix-core` / `miuix-icons`），v0.9.4
+- **来源**：`top.yukonga.miuix.kmp`（`miuix-ui` / `miuix-core` / `miuix-icons-symbol`），v0.9.5-rc04
 - **上游**：[compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)
 - **许可证**：Apache License 2.0
 
 ## Rust 核心（epub-core）
 
 - 位置：`rust/epub-core`，本项目自写
-- 依赖：`zip`、`serde`、`serde_json`、`jni`
-- 说明：EPUB 结构解析参考了 plato（Apache-2.0）的实现思路，**未复制其代码**。
+- 依赖：`zip`、`serde`、`serde_json`、`jni`、`scraper`（ISC License；其底层 `html5ever` 为 MIT / Apache-2.0）
+- 说明：EPUB 结构解析参考了 plato（Apache-2.0）的实现思路，**未复制其代码**；
+  章节 HTML → 内容块使用 `scraper` / `html5ever` 的 HTML5 树构建能力。
 
 ## 其它依赖
 

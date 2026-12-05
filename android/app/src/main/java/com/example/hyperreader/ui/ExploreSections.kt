@@ -49,7 +49,8 @@ import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -84,7 +85,7 @@ internal fun ExploreRowSection(
             )
             if (rowState.row.expandable) {
                 Icon(
-                    imageVector = MiuixIcons.ChevronForward,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                     contentDescription = "展开${rowState.row.title}",
                     tint = tertiaryTextColor(),
                     modifier = Modifier.padding(start = UiDimens.spaceXS),

@@ -83,7 +83,7 @@ jobs:
             exit 1
           fi
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          # MiuiX 0.9.5-rc02 要求 compileSdk 37 且 minCompileMinorSdk=2，
+          # MiuiX 0.9.5-rc04 要求 compileSdk 37 且 minCompileMinorSdk=2，
           # 必须安装 platforms;android-37.2（基础包 android-37.0 不够）。
           # NDK：cargo-ndk 交叉编译 rust/epub-core（libepub_core.so）需要。
           "$SDKMANAGER" 'platform-tools' 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;27.2.12479018'

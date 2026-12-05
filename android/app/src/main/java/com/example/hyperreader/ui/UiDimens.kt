@@ -108,20 +108,11 @@ object UiDimens {
     // 加载指示器此前有 16 / 22 / 24dp 三种尺寸，同一屏里粗细不一。
     val cardCorner: Dp = 10.dp
 
-    /** 主视觉 / 空态面板圆角。 */
-    val heroCorner: Dp = 28.dp
+    /** 主视觉 / 空态面板圆角（与普通浮层一致，对齐 KernelSU 的单层卡片观感）。 */
+    val heroCorner: Dp = 16.dp
 
     /** 一般浮层面板圆角（对齐 Miuix Card 默认 16dp 的 squircle 观感）。 */
     val panelCorner: Dp = 16.dp
-
-    /** 浮动底部导航栏圆角。 */
-    val navCorner: Dp = 28.dp
-
-    /** 底部导航选中项圆角。 */
-    val navItemCorner: Dp = 18.dp
-
-    /** 浮动底部导航栏阴影。 */
-    val navElevation: Dp = 8.dp
 
     val indicator: Dp = 24.dp
 

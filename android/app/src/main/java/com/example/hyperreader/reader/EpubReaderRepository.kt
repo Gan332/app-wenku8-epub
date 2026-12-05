@@ -45,11 +45,11 @@ class EpubReaderRepository(private val context: Context? = null, private val str
     }
 
     internal fun parseArchive(bookId: String, file: File): ReaderBook {
-        // 1) 优先走 Rust 结构解析（快路径）：so 存在且 JSON 解析成功才用；
+        // 1) 优先走 Rust 解析（结构 + HTML→blocks 快路径）：so 存在且 JSON 解析成功才用；
         //    任何一步失败（so 缺失/结构异常/解码失败/限额拒绝）都回退 legacy ——
         //    native 是加速路径，不是单点依赖。
         if (EpubNative.available) {
-            val json = runCatching { EpubNative.parse(file.absolutePath) }.getOrNull()
+            val json = runCatching { EpubNative.parse(file.absolutePath, stripCjkGaps()) }.getOrNull()
             if (json != null) {
                 runCatching { fromNativeJson(bookId, json, file) }.getOrNull()?.let { return it }
             }
@@ -57,15 +57,35 @@ class EpubReaderRepository(private val context: Context? = null, private val str
         return parseArchiveLegacy(bookId, file)
     }
 
-    /** native JSON → ReaderBook；HTML→blocks 复用同一套 Jsoup 逻辑，与 legacy 行为一致。 */
+    /**
+     * native JSON → ReaderBook。
+     *
+     * 新 native 直接给内容块；旧 native（或测试夹具）只给 HTML 时，仍复用同一套
+     * Jsoup [parseBlocks]，保证升级期间的 so 与 APK 版本错位也能正常阅读。
+     */
     internal fun fromNativeJson(bookId: String, json: String, file: File): ReaderBook {
         val parsed = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
             .decodeFromString(NativeEpubJson.serializer(), json)
         if (parsed.chapters.isEmpty()) throw Wenku8Exception("EPUB 没有可阅读章节。", "EPUB_NO_CHAPTERS")
         val chapters = parsed.chapters.map { chapter ->
-            ReaderChapter(chapter.id, chapter.title, chapter.href, parseBlocks(chapter.html, chapter.href))
+            val nativeBlocks = chapter.blocks.mapNotNull { it.toReaderBlock() }
+            val blocks = if (nativeBlocks.isNotEmpty()) {
+                nativeBlocks
+            } else if (chapter.html.isNotBlank()) {
+                parseBlocks(chapter.html, chapter.href)
+            } else {
+                emptyList()
+            }
+            ReaderChapter(chapter.id, chapter.title, chapter.href, blocks)
         }
         return ReaderBook(bookId, parsed.title, parsed.author, parsed.language, chapters, file.absolutePath)
+    }
+
+    private fun NativeBlockJson.toReaderBlock(): ReaderBlock? = when (kind) {
+        "paragraph" -> ReaderBlock.Paragraph(text)
+        "image" -> ReaderBlock.Image(path, alt)
+        "heading" -> ReaderBlock.Heading(level, text)
+        else -> null
     }
 
     private fun parseArchiveLegacy(bookId: String, file: File): ReaderBook {

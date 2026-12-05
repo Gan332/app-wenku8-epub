@@ -180,7 +180,7 @@ class ExportPipelineTest {
 
     @Test
     fun nativeJsonMapsToReaderBook() {
-        // Rust 侧（libepub_core.so）返回的 JSON → ReaderBook 映射：
+        // 旧 native（只有 html、没有 blocks）→ ReaderBook 映射：
         // HTML→blocks 复用 Jsoup parseBlocks，图片相对路径与 legacy 同一算法
         val json = """
             {"packageDir":"EPUB","title":"书名","author":"作者","language":"zh-CN","chapters":[
@@ -198,6 +198,33 @@ class ExportPipelineTest {
         // 图片路径：EPUB/text + ../images → 归一为 EPUB/images/a.jpg（与 legacy resolvePath 一致）
         assertEquals("EPUB/images/a.jpg", image.path)
         assertTrue(book.chapters[1].blocks.any { it is ReaderBlock.Paragraph })
+    }
+
+    @Test
+    fun nativeBlocksMapWithoutJsoup() {
+        // Rust 已直接给出内容块（含已归一化的图片路径），Kotlin 不得再解析 HTML。
+        val json = """
+            {"packageDir":"EPUB","title":"书名","author":"作者","language":"zh-CN","chapters":[
+              {"id":"c1","title":"第一章","href":"EPUB/text/ch1.xhtml","blocks":[
+                {"kind":"heading","level":1,"text":"第一章"},
+                {"kind":"paragraph","text":"正文一段。"},
+                {"kind":"image","path":"EPUB/images/a.jpg","alt":"图1"}
+              ]},
+              {"id":"c2","title":"第二章","href":"EPUB/text/ch2.xhtml","blocks":[
+                {"kind":"paragraph","text":"正文二。"}
+              ]}
+            ]}
+        """.trimIndent()
+        val book = EpubReaderRepository().fromNativeJson("local:test", json, File("/tmp/any.epub"))
+        assertEquals(
+            listOf(
+                ReaderBlock.Heading(1, "第一章"),
+                ReaderBlock.Paragraph("正文一段。"),
+                ReaderBlock.Image("EPUB/images/a.jpg", "图1"),
+            ),
+            book.chapters[0].blocks,
+        )
+        assertEquals(listOf(ReaderBlock.Paragraph("正文二。")), book.chapters[1].blocks)
     }
 
     @Test

@@ -53,7 +53,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Search
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -127,7 +128,7 @@ fun SearchScreen(
                             modifier = Modifier.size(UiDimens.touchMin),
                         ) {
                             Icon(
-                                imageVector = MiuixIcons.Search,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
                                 contentDescription = "搜索",
                                 tint = if (state.searchQuery.isNotBlank()) {
                                     MiuixTheme.colorScheme.primary

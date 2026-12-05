@@ -73,8 +73,7 @@ fun StudioHero(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(colors.surfaceContainer)
-            .border(BorderStroke(UiDimens.hairline, colors.outline.copy(alpha = 0.16f)), shape),
+            .background(colors.surfaceContainer),
     ) {
         Column(
             modifier = Modifier.padding(UiDimens.spaceL),
@@ -167,17 +166,17 @@ fun StudioChip(
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
-    val shape = RoundedCornerShape(UiDimens.panelCorner)
+    val shape = RoundedCornerShape(percent = 50)
     Box(
         modifier = modifier
             .heightIn(min = UiDimens.touchMin)
             .clip(shape)
-            .background(if (selected) colors.surfaceContainerHigh else colors.surfaceContainer)
+            .background(if (selected) colors.primary.copy(alpha = 0.14f) else colors.surfaceContainer)
             .border(
                 BorderStroke(
                     UiDimens.hairline,
-                    if (selected) colors.primary.copy(alpha = 0.55f)
-                    else colors.outline.copy(alpha = 0.2f),
+                    if (selected) colors.primary.copy(alpha = 0.38f)
+                    else colors.outline.copy(alpha = 0.16f),
                 ),
                 shape,
             )

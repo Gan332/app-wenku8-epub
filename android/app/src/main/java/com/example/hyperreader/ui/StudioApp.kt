@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.animation.AnimatedContent
@@ -60,6 +58,7 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.BreadcrumbBar
 import top.yukonga.miuix.kmp.basic.BreadcrumbItem
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -69,7 +68,6 @@ import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.NavigationBarDefaults
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Switch
@@ -78,12 +76,10 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Recent
-import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.icon.extended.Share
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
@@ -330,7 +326,7 @@ private fun StudioApp(
                             if (upTarget != UpTarget.NONE) {
                                 IconButton(onClick = onUp, modifier = Modifier.size(UiDimens.touchMin)) {
                                     Icon(
-                                        imageVector = MiuixIcons.Back,
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
                                         contentDescription = "返回",
                                         tint = MiuixTheme.colorScheme.onSurface,
                                     )
@@ -371,21 +367,12 @@ private fun StudioApp(
             // 判据与页面层级共用 `shellPage()`，避免又多一处手写条件而漂移。
             // 悬浮胶囊开启时不再占用 Scaffold 底栏槽位，改由内容区上方的玻璃胶囊承担。
             if (!floatingBar && state.shellPage() == ShellPage.TABS) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                Surface(
-                    modifier = Modifier
-                        .widthIn(max = UiDimens.contentMaxWidth)
-                        .fillMaxWidth()
-                        .padding(horizontal = UiDimens.spaceS, vertical = UiDimens.spaceXS)
-                        .navigationBarsPadding(),
-                    color = MiuixTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = UiDimens.navElevation,
-                    shape = RoundedCornerShape(UiDimens.navCorner),
-                ) {
+                // 关闭悬浮底栏时回退到 KernelSU 参考实现的整条 NavigationBar：
+                // 全宽、贴底、默认分隔线，不再套一层圆角阴影 Surface。
+                BlurredBar(chromeBackdrop) {
                     NavigationBar(
-                        color = Color.Transparent,
-                        showDivider = false,
-                        defaultWindowInsetsPadding = false,
+                        color = if (chromeBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface,
+                        showDivider = true,
                     ) {
                         // 0.19.0 起四项，对齐 LNR `MainDestination`（阅读/书架/探索/设置，顺序一致）。
                         // 图标取 LNR 同款 Material 图标；MiuiX 图标集没有 Book/Bookshelf/Explore，
@@ -396,11 +383,10 @@ private fun StudioApp(
                             selectedContentColor = MiuixTheme.colorScheme.primary,
                         )
                         NavigationBarItem(selected = state.tab == StudioTab.READING, onClick = { viewModel.setTab(StudioTab.READING) }, icon = ImageVector.vectorResource(R.drawable.outline_book_24px), label = "阅读", colors = navColors)
-                        NavigationBarItem(selected = state.tab == StudioTab.BOOKSHELF, onClick = { viewModel.setTab(StudioTab.BOOKSHELF) }, icon = MiuixIcons.Recent, label = "书架", colors = navColors)
+                        NavigationBarItem(selected = state.tab == StudioTab.BOOKSHELF, onClick = { viewModel.setTab(StudioTab.BOOKSHELF) }, icon = ImageVector.vectorResource(R.drawable.lnr_menu_book_24px), label = "书架", colors = navColors)
                         NavigationBarItem(selected = state.tab == StudioTab.EXPLORE, onClick = { viewModel.setTab(StudioTab.EXPLORE) }, icon = ImageVector.vectorResource(R.drawable.outline_explore_24px), label = "探索", colors = navColors)
-                        NavigationBarItem(selected = state.tab == StudioTab.SETTINGS, onClick = { viewModel.setTab(StudioTab.SETTINGS) }, icon = MiuixIcons.Settings, label = "设置", colors = navColors)
+                        NavigationBarItem(selected = state.tab == StudioTab.SETTINGS, onClick = { viewModel.setTab(StudioTab.SETTINGS) }, icon = ImageVector.vectorResource(R.drawable.outline_settings_24px), label = "设置", colors = navColors)
                     }
-                }
                 }
             }
         },
@@ -632,9 +618,9 @@ private fun StudioApp(
                 GlassNavigationBar(
                     items = listOf(
                         GlassNavigationItem(icon = ImageVector.vectorResource(R.drawable.outline_book_24px), label = "阅读"),
-                        GlassNavigationItem(icon = MiuixIcons.Recent, label = "书架"),
+                        GlassNavigationItem(icon = ImageVector.vectorResource(R.drawable.lnr_menu_book_24px), label = "书架"),
                         GlassNavigationItem(icon = ImageVector.vectorResource(R.drawable.outline_explore_24px), label = "探索"),
-                        GlassNavigationItem(icon = MiuixIcons.Settings, label = "设置"),
+                        GlassNavigationItem(icon = ImageVector.vectorResource(R.drawable.outline_settings_24px), label = "设置"),
                     ),
                     selectedIndex = state.tab.ordinal,
                     onSelect = { viewModel.setTab(StudioTab.entries[it]) },
@@ -874,8 +860,8 @@ private fun ProgressContent(job: ExportJob, viewModel: StudioViewModel) {
             JobStatus.queued, JobStatus.running -> Button(onClick = { viewModel.cancel(job.id) }, modifier = Modifier.fillMaxWidth()) { Text("取消任务") }
             JobStatus.completed -> {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
-                    Button(onClick = { viewModel.save(job.id) }, modifier = Modifier.weight(1f)) { Icon(MiuixIcons.Download, "保存") }
-                    Button(onClick = { viewModel.share(job.id) }, modifier = Modifier.weight(1f)) { Icon(MiuixIcons.Share, "分享") }
+                    Button(onClick = { viewModel.save(job.id) }, modifier = Modifier.weight(1f)) { Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Download), contentDescription = "保存") }
+                    Button(onClick = { viewModel.share(job.id) }, modifier = Modifier.weight(1f)) { Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Share), contentDescription = "分享") }
                 }
                 Text("已保存到 Download/EPUB，可随时再次保存。", color = secondaryTextColor(), fontSize = UiDimens.caption)
             }
@@ -971,7 +957,18 @@ private fun ChapterRow(chapter: Chapter, selected: Boolean, onToggle: () -> Unit
 
 @Composable
 internal fun MessageCard(message: String) {
-    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.cardInset)) { Text(message, color = MiuixTheme.colorScheme.error, fontSize = UiDimens.body) }
+    // 对齐 KernelSU 的警告卡：用错误色淡底承载整块提示，而不是只在白底上把文字染红。
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = UiDimens.panelCorner,
+        insideMargin = PaddingValues(UiDimens.cardInset),
+        colors = CardDefaults.defaultColors(
+            color = MiuixTheme.colorScheme.error.copy(alpha = 0.12f),
+            contentColor = MiuixTheme.colorScheme.error,
+        ),
+    ) {
+        Text(message, fontSize = UiDimens.body)
+    }
 }
 
 private fun statusText(job: ExportJob): String = when (job.status) {

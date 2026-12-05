@@ -12,7 +12,7 @@ plugins {
 
 android {
     namespace = "com.example.hyperreader"
-    // MiuiX 0.9.5-rc02 的 AAR 要求 compileSdk 37 且 minCompileMinorSdk=2，
+    // MiuiX 0.9.5-rc04 的 AAR 要求 compileSdk 37 且 minCompileMinorSdk=2，
     // 即 android-37.2（不是 37.0）；targetSdk 保持 36，不引入运行时行为变更。
     compileSdk {
         version = release(37) {
@@ -117,7 +117,7 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.miuix.ui)
     implementation(libs.miuix.core)
-    implementation(libs.miuix.icons)
+    implementation(libs.miuix.icons.symbol)
     implementation(libs.miuix.preference)
     implementation(libs.miuix.glass)
     implementation(libs.miuix.blur)

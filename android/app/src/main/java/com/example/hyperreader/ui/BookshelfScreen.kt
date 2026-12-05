@@ -63,8 +63,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -232,7 +233,7 @@ fun BookshelfScreen(
                                         onClick = { filter = "" },
                                         modifier = Modifier.size(UiDimens.touchMin),
                                     ) {
-                                        Icon(MiuixIcons.Close, contentDescription = "清空筛选")
+                                        Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1), contentDescription = "清空筛选")
                                     }
                                 }
                             },
@@ -616,7 +617,7 @@ private fun BookshelfGroupHeader(section: BookshelfSection, expanded: Boolean, o
                 imageVector = ImageVector.vectorResource(com.example.hyperreader.R.drawable.expand_more_24px),
                 contentDescription = if (expanded) "收起" else "展开",
                 tint = tertiaryTextColor(),
-                modifier = Modifier.size(UiDimens.spaceL).rotate(rotation),
+                modifier = Modifier.size(UiDimens.indicator).rotate(rotation),
             )
         }
     }
@@ -783,10 +784,10 @@ private fun BookshelfCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    MiuixIcons.More,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                     contentDescription = "更多",
                     tint = tertiaryTextColor(),
-                    modifier = Modifier.size(UiDimens.spaceL),
+                    modifier = Modifier.size(UiDimens.indicator),
                 )
             }
         }

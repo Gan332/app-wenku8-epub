@@ -1,8 +1,6 @@
 package com.example.hyperreader.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +36,8 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -228,7 +227,6 @@ private fun ContinueReadingCard(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.surfaceContainer)
-            .border(BorderStroke(UiDimens.hairline, colors.outline.copy(alpha = 0.16f)), shape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .pressableScale(interaction)
             .padding(UiDimens.spaceL),
@@ -305,10 +303,10 @@ private fun ContinueReadingCard(
                 ) {
                     Text("翻开", fontSize = UiDimens.caption, fontWeight = FontWeight.Bold)
                     Icon(
-                        imageVector = MiuixIcons.ChevronForward,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                         contentDescription = null,
                         tint = colors.primary,
-                        modifier = Modifier.size(UiDimens.spaceL),
+                        modifier = Modifier.size(UiDimens.indicator),
                     )
                 }
             }

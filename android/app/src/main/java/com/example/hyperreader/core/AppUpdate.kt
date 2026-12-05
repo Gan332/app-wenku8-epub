@@ -10,6 +10,7 @@ import com.example.hyperreader.BuildConfig
 import com.example.hyperreader.settings.UpdateChannel
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,6 +38,8 @@ data class AppRelease(
     val publishedAt: String,
     /** true = GitHub Actions 的 ci-latest 产物，不是正式 Release。 */
     val isCi: Boolean = false,
+    /** CI 发布说明里的 app-release.apk SHA-256；正式 Release 为空。 */
+    val sha256: String? = null,
 )
 
 /**
@@ -162,6 +165,19 @@ internal fun selectLatestAppRelease(releases: List<AppRelease>, currentVersion: 
         ?.second
 }
 
+/**
+ * 从 `ci-latest` 发布说明里取出 `app-release.apk` 的 SHA-256。
+ *
+ * 工作流生成的 notes 固定包含一行 `<sha256>  app-release.apk`；CI APK 的
+ * versionName/versionCode 与正式版相同，只有这个哈希能区分「是不是同一份构建」。
+ */
+internal fun parseApkSha256(body: String): String? =
+    Regex("(?im)^\\s*([0-9a-f]{64})\\s+app-release\\.apk\\s*$")
+        .find(body)
+        ?.groupValues
+        ?.get(1)
+        ?.lowercase()
+
 private fun assetPriority(name: String): Int = when {
     name.equals("app-release.apk", ignoreCase = true) -> 0
     name.contains("release", ignoreCase = true) -> 1
@@ -216,7 +232,8 @@ class AppUpdateRepository(context: Context) {
      * 返回比 [currentVersion] 更新的最新版本；没有则返回 null。
      *
      * [channel] 为 [UpdateChannel.CI] 时固定读取 `ci-latest` 的 Actions 产物，
-     * 即使版本号相同也允许下载（CI 构建可能只是同一版本的更新提交）。
+     * 即使版本号相同也允许下载（CI 构建可能只是同一版本的更新提交）；
+     * 发布说明里的 SHA-256 与已安装 APK 相同则返回 null（已是最新 CI 构建）。
      */
     suspend fun check(currentVersion: String, channel: UpdateChannel = UpdateChannel.RELEASE): AppRelease? =
         withContext(Dispatchers.IO) {
@@ -235,7 +252,7 @@ class AppUpdateRepository(context: Context) {
             }
         }
 
-    private fun checkCi(currentVersion: String): AppRelease {
+    private fun checkCi(currentVersion: String): AppRelease? {
         val request = Request.Builder()
             .url(CI_RELEASE_URL)
             .header("Accept", "application/vnd.github+json")
@@ -251,6 +268,10 @@ class AppUpdateRepository(context: Context) {
             val asset = release.assets.firstOrNull {
                 it.name.equals("app-release.apk", ignoreCase = true) && it.downloadUrl.startsWith("https://")
             } ?: throw IOException("ci-latest 还没有可用的 app-release.apk。")
+            val sha256 = parseApkSha256(release.body)
+            // CI 的 versionName/versionCode 与当前包相同，只有 APK 哈希能判断
+            // 「已经装着 ci-latest」还是「main 又有了新提交」。
+            if (sha256 != null && installedApkSha256() == sha256) return null
             return AppRelease(
                 versionName = currentVersion + "-ci",
                 tagName = "ci-latest",
@@ -259,6 +280,7 @@ class AppUpdateRepository(context: Context) {
                 sizeBytes = asset.size,
                 publishedAt = release.publishedAt,
                 isCi = true,
+                sha256 = sha256,
             )
         }
     }
@@ -305,6 +327,11 @@ class AppUpdateRepository(context: Context) {
                 }
             }
             if (temp.length() <= 0L) throw IOException("下载更新失败：文件为空。")
+            release.sha256?.let { expected ->
+                if (!sha256Of(temp).equals(expected, ignoreCase = true)) {
+                    throw IOException("下载更新失败：APK SHA-256 与发布说明不一致。")
+                }
+            }
             validateApk(temp, allowSameVersion = release.isCi)
             if (target.exists()) target.delete()
             if (!temp.renameTo(target)) {
@@ -346,6 +373,29 @@ class AppUpdateRepository(context: Context) {
         if (candidate < current || (!allowSameVersion && candidate == current)) {
             throw IOException("安装包版本不高于当前版本。")
         }
+    }
+
+    /** 当前已安装 APK 的 SHA-256；读不到时返回 null（例如包管理器不给 sourceDir）。 */
+    private fun installedApkSha256(): String? = runCatching {
+        val sourceDir = appContext.packageManager
+            .getPackageInfo(appContext.packageName, 0)
+            .applicationInfo
+            ?.sourceDir
+            ?: return@runCatching null
+        sha256Of(File(sourceDir))
+    }.getOrNull()
+
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(java.util.Locale.US, it.toInt() and 0xFF) }
     }
 
     companion object {

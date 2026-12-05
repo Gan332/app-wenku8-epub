@@ -25,32 +25,37 @@
 
 - Kotlin
 - Jetpack Compose
-- MiuiX `v0.9.5-rc02`（依赖坐标 `top.yukonga.miuix.kmp:miuix-ui` + `miuix-core` + `miuix-icons` + `miuix-preference`）
+- MiuiX `v0.9.5-rc04`（依赖坐标 `top.yukonga.miuix.kmp:miuix-ui` + `miuix-core` + `miuix-icons-symbol` + `miuix-preference`）
 - ~~Material3~~（0.9.3 起全量移除，界面统一 MiuiX，material 依赖已从构建中断开）
 - OkHttp
 - Jsoup
 - DataStore Preferences
 - AndroidX Security Crypto（Keystore 加密 Cookie）
-- AGP 9.5.2 / Kotlin 2.4.21 / Gradle 9.9.2 / Compose Multiplatform 1.13.0-rc01
+- AGP 9.5.3 / Kotlin 2.5.0 / Gradle 9.9.2 / Compose Multiplatform 1.13.0
 - Compile SDK 37.2（minor 2，MiuiX 0.9.5 要求）/ Target SDK 36 / Min SDK 26
 - JDK 21
 
 ### 0.9.x 升级踩过的坑（务必先读）
 
 1. **Maven 坐标在 0.9.0 变了**。旧坐标 `top.yukonga.miuix.kmp:miuix` 在 Maven Central 上止于
-   `0.8.8`，0.9.x 只发布在新坐标 `miuix-ui` / `miuix-core`（`miuix-icons` 同版本序列）。
+   `0.8.8`，0.9.x 只发布在新坐标 `miuix-ui` / `miuix-core`（`miuix-icons` / `miuix-icons-symbol` 同版本序列）。
 2. **`platforms;android-37` 这个包不存在**。SDK 37 起平台包强制带小版本号，基础包是
    `platforms;android-37.0`（`source.properties` 里 `ApiLevel=37.0`、`IsBaseSdk=true`，
    安装目录 `android-37.0/`）。`build-tools` 对应 `build-tools;37.0.0`。
-   MiuiX 0.9.5-rc02 起 AAR 要求 **`minCompileMinorSdk=2`**，必须装 `platforms;android-37.2`，
+   MiuiX 0.9.5-rc02 起 AAR 要求 **`minCompileMinorSdk=2`**，rc04 沿用，必须装 `platforms;android-37.2`，
    `compileSdk` 用新 DSL `compileSdk { version = release(37) { minorApiLevel = 2 } }`。
-3. **MiuiX 0.9.5-rc02 的 AAR 强制 `compileSdk >= 37`（minor 2）**，`targetSdk` 可以保持 36。
+3. **MiuiX 0.9.5-rc02 起的 AAR 强制 `compileSdk >= 37`（minor 2）**，`targetSdk` 可以保持 36。
 4. **AGP 9.5.2 强制 Gradle >= 9.9.x**。`gradle-wrapper.properties` 和 workflow 里的
    `gradle/actions/setup-gradle` 的 `gradle-version` **两处必须一致**，只改一处会在
    `com.android.internal.version-check` 挂掉。
 5. **`kmp.extra` 包已整体删除**，`SuperDialog` → `top.yukonga.miuix.kmp.overlay.OverlayDialog`。
 6. 0.9.4 中 **`TextStyles`（14 个字段）、`ThemeController`、`ColorSchemeMode`、`MiuixTheme`
    签名均未变化**，主题层代码不需要为升级而改。
+7. **rc04 起图标改用可变字重符号集**：`miuix-icons` 换为 `miuix-icons-symbol`，
+   `MiuixIcons.X`（`icon.extended`）已移除，改为 `MiuixIcons.Symbol.X` +
+   `Icon(painter = rememberSymbolPainter(...))`；`Close` 在符号集中叫 `Close1`。
+   `rememberLayerBackdrop(backgroundColor = surface)` 把底色的绘制并进离屏录制，
+   不要再在 block 里手写 `drawRect(surfaceColor)`。
 
 
 ### 数据源
@@ -480,15 +485,18 @@ inset 为 0，挖孔仍会压字）。
 
 ### 4.10 Rust 解析快路径（`rust/epub-core`）
 
-`EpubReaderRepository.parseArchive` 优先走 JNI 快路径（`EpubNative.parse` →
+`EpubReaderRepository.parseArchive` 优先走 JNI 快路径（`EpubNative.parse(path, stripCjkGaps)` →
 `libepub_core.so`），失败任何一步（so 缺失、结构解析失败、JSON 失败、超限）都回退
 `parseArchiveLegacy`（zip + Jsoup）。约束：
 
-- Rust **只做结构解析**（container/OPF/nav/NCX + 读出章节 HTML）；HTML → 内容块
-  仍走 Kotlin Jsoup 的 `parseBlocks`，保证两条路径行为一致
+- Rust 完成 **结构解析**（container/OPF/nav/NCX + 读出章节 HTML）与
+  **HTML → 内容块**（`blocks.rs`，scraper/html5ever），语义与 Kotlin Jsoup
+  `parseBlocks` 的 legacy 路径逐点对齐（容器递归、图片路径归一化、CJK 空格开关）
+- native JSON 的章节字段是 `blocks`（`paragraph` / `image` / `heading`）；旧 so 或
+  测试夹具仍可只给 `html`，Kotlin 会回退 Jsoup 解析，升级期间不会读不了书
 - native 是**加速路径，不是单点依赖**，改 Rust 时必须保留 legacy 回退
 - `so` 不入库：CI 用 `cargo-ndk` 在构建期产出到 `android/app/src/main/jniLibs/`
-  （已 gitignore）；Rust 只依赖 `zip`/`serde`/`jni`，零 XML 库漂移风险
+  （已 gitignore）；Rust 依赖 `zip`/`serde`/`jni`/`scraper`，均为纯 Rust（无 C 依赖）
 - Rust 测试在 CI 跑（`working-directory: rust` 的 `cargo test`），改动 `rust/` 时同样要过 CI
 
 ### 4.11 第三方中继（0.16.0 起，仅公开页）
@@ -587,6 +595,8 @@ wenku8 镜像，不参与入口轮换，也不携带 wenku8 会话 Cookie。
 - CI：读取 `releases/tags/ci-latest`，固定下载
   `https://v4.gh-proxy.org/https://github.com/Gan332/app-wenku8-epub/releases/download/ci-latest/app-release.apk`；
   同版本也允许下载（CI 只是同一版本的后续提交），但安装包仍校验包名与版本不低。
+  用发布说明里的 `app-release.apk` SHA-256 与已安装 APK 比对：相同即视为已是最新；
+  下载后再用同一哈希校验完整性（`parseApkSha256`），避免同版本 CI 包被反复当成更新。
 - 更新链路不使用 `Wenku8HttpClient`，不携带任何书源会话；下载 URL 只接受
   `gh-proxy.org` / `v4.gh-proxy.org` 前缀且内嵌地址必须是本仓库的 Release 下载路径。
 
