@@ -20,6 +20,7 @@ import com.example.hyperreader.core.CatalogSearchField
 import com.example.hyperreader.core.ExploreCardCache
 import com.example.hyperreader.core.ExploreFeed
 import com.example.hyperreader.core.ExploreFeedRow
+import com.example.hyperreader.core.ExploreRowKind
 import com.example.hyperreader.core.ExploreSectionSource
 import com.example.hyperreader.core.hasDisplayDetails
 import com.example.hyperreader.core.Wenku8Endpoint
@@ -317,7 +318,6 @@ data class StudioUiState(
     val appUpdateFile: String? = null,
     val appUpdateMessage: String? = null,
     val coverCacheBytes: Long = 0L,
-    val localResults: List<CatalogEntry> = emptyList(),
     val settingsSection: SettingsSection = SettingsSection.OVERVIEW,
     val readerSettings: com.example.hyperreader.settings.ReaderSettings = com.example.hyperreader.settings.ReaderSettings(),
     /**
@@ -959,6 +959,45 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- 全屏展开页 ----
 
+    /**
+     * 从书籍详情的标签跳到该标签的完整书目页。
+     *
+     * 详情页只知道标签名，没有榜单链接；这里统一构造一个 [ExploreFeedRow]：
+     * wenku8 走 `tags.php` / 本地索引兜底，哔哩轻小说在数据源里按名称找 `tagid`。
+     * 先关掉详情再打开展开页，否则 `shellPage()` 的详情优先级更高，标签页会被压在下面看不见。
+     */
+    fun openExploreTag(tag: String) {
+        val name = tag.trim()
+        if (name.isEmpty()) return
+        val row = ExploreFeedRow(
+            id = "tag-$name",
+            title = name,
+            kind = ExploreRowKind.TAG,
+            expandable = true,
+            tag = name,
+        )
+        // 本地索引里的标签结果先作为种子，服务端第 1 页回来后再合并。
+        val seed = catalogRepository.searchTag(name).map { it.toSearchBook() }
+        mutable.update {
+            ExploreState.beginExpanded(
+                it.copy(
+                    tab = StudioTab.EXPLORE,
+                    selectedExploreTabId = ExploreFeed.TAB_TAGS,
+                    exploreDetailId = null,
+                    exploreDetail = null,
+                    exploreDetailLoading = false,
+                    exploreDetailError = null,
+                    exploreDetailSeed = null,
+                ),
+                row,
+                seed,
+            )
+        }
+        // 关闭标签页后会落在「分类」；该标签页的首次取数由 ExploreScreen 的
+        // ensureExploreLoaded 触发，避免和标签页本身的请求同时占满全局限流。
+        loadExpandedPage(append = false)
+    }
+
     /** 打开某一行的全屏展开页；公开年/月榜直接用行里已有的整页内容。 */
     fun openExploreExpanded(row: ExploreFeedRow) {
         val seed = state.value.exploreSections.asSequence()
@@ -1130,25 +1169,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         coverUrl = coverUri.takeIf { it != Uri.EMPTY }?.toString(),
         sourceUrl = Wenku8Urls.articleInfo(id),
     )
-
-    /** 免登录本地搜索。 */
-    fun searchLocal() {
-        val query = state.value.searchQuery.trim()
-        if (query.isEmpty()) {
-            mutable.update { it.copy(localResults = emptyList(), searchMessage = null) }
-            return
-        }
-        val field = if (state.value.searchField == SearchField.AUTHOR) CatalogSearchField.AUTHOR else CatalogSearchField.TITLE
-        viewModelScope.launch {
-            val results = withContext(Dispatchers.Default) { catalogRepository.search(query, field) }
-            mutable.update {
-                it.copy(
-                    localResults = results,
-                    searchMessage = if (results.isEmpty() && it.catalogSize == 0) "本地书目为空，请先到设置页更新书目缓存。" else null,
-                )
-            }
-        }
-    }
 
     /**
      * 标签浏览：本地索引**立即**出结果（零网络、断网可用）；已登录时再用官方
@@ -1968,17 +1988,51 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun clearSearchHistory() { viewModelScope.launch { settingsRepository.clearSearchHistory() } }
 
+    /** 未登录 wenku8 的搜索兜底：只查本地书目索引，不发任何网络请求。 */
+    private suspend fun localSearchPage(
+        keyword: String,
+        field: SearchField,
+        page: Int,
+    ): Wenku8Parser.SearchPageData {
+        val catalogField = if (field == SearchField.AUTHOR) CatalogSearchField.AUTHOR else CatalogSearchField.TITLE
+        val books = withContext(Dispatchers.Default) {
+            catalogRepository.search(keyword.trim(), catalogField).map { it.toSearchBook() }
+        }
+        val safePage = page.coerceAtLeast(1)
+        return Wenku8Parser.SearchPageData(books, safePage, safePage, false)
+    }
+
+    private fun localSearchNotice(empty: Boolean): String =
+        if (empty) {
+            "本地书目没有匹配结果；可到设置页更新书目缓存，或登录后搜索站内全量。"
+        } else {
+            "当前未登录，显示本地书目结果；登录后可搜索站内全量。"
+        }
+
     private suspend fun searchPage(
         keyword: String,
         field: SearchField,
         page: Int,
         source: BookSource,
     ): Wenku8Parser.SearchPageData =
-        if (source == BookSource.BILINOVEL) {
-            val list = app.bilinovelSearchProvider.search(keyword, field, page)
-            Wenku8Parser.SearchPageData(list.books, list.page, list.page, list.hasNext)
-        } else {
-            searchProvider.search(keyword, field, page)
+        when {
+            source == BookSource.BILINOVEL -> {
+                val list = app.bilinovelSearchProvider.search(keyword, field, page)
+                Wenku8Parser.SearchPageData(list.books, list.page, list.page, list.hasNext)
+            }
+
+            !app.sessionStore.hasSession() -> localSearchPage(keyword, field, page)
+
+            else -> try {
+                searchProvider.search(keyword, field, page)
+            } catch (error: Wenku8Exception) {
+                // 会话在搜索过程中失效时仍给用户本地结果，而不是重新弹登录墙。
+                if (error.code == "AUTH_REQUIRED" && page == 1) {
+                    localSearchPage(keyword, field, page)
+                } else {
+                    throw error
+                }
+            }
         }
 
     fun searchBooks() {
@@ -2002,10 +2056,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             catching { searchPage(current.searchQuery, current.searchField, 1, source) }
                 .onSuccess { page ->
                     if (SearchPager.isCurrent(requestId, searchRequestId)) {
+                        val localOnly = source == BookSource.WENKU8 && !app.sessionStore.hasSession()
                         mutable.update {
-                            SearchPager.firstPage(it, page, app.sessionStore.hasSession())
+                            SearchPager.firstPage(it, page, app.sessionStore.hasSession()).copy(
+                                searchMessage = if (localOnly) localSearchNotice(page.books.isEmpty()) else null,
+                            )
                         }
                         settingsRepository.recordSearch(current.searchQuery)
+                        if (localOnly && current.loggedIn) refreshSession()
                     }
                 }
                 .onFailure { error ->

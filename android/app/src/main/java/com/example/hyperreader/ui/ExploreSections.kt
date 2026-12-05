@@ -47,6 +47,7 @@ import com.example.hyperreader.ui.cover.CoverImage
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -63,6 +64,7 @@ internal fun ExploreRowSection(
     rowState: ExploreRowState,
     onOpenBook: (SearchBook) -> Unit,
     onExpand: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
         Row(
@@ -95,11 +97,18 @@ internal fun ExploreRowSection(
                 onOpenBook = onOpenBook,
             )
             rowState.busy -> ExploreRowSkeleton()
-            rowState.failed -> Text(
-                rowState.message ?: "这一栏加载失败，下拉刷新可重试。",
-                fontSize = UiDimens.caption,
-                color = secondaryTextColor(),
-            )
+            rowState.failed -> Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXXS)) {
+                Text(
+                    rowState.message ?: "这一栏加载失败，下拉刷新可重试。",
+                    fontSize = UiDimens.caption,
+                    color = secondaryTextColor(),
+                )
+                TextButton(
+                    text = "刷新全部栏目",
+                    onClick = onRetry,
+                    modifier = Modifier.heightIn(min = UiDimens.touchMin),
+                )
+            }
             rowState.loaded -> Text(
                 "这一栏暂时没有内容。",
                 fontSize = UiDimens.caption,
@@ -248,20 +257,28 @@ internal fun ExploreExpandedScreen(
 ) {
     val expanded = state.exploreExpanded ?: return
     val books = ExploreState.filterExpandedBooks(expanded.books, state.exploreExpandedFilter)
+    val filterCounts = remember(expanded.books) { ExploreState.filterCounts(expanded.books) }
     val expandedError = expanded.error
     val listState = rememberLazyListState()
+    // 换筛选后回到顶部：从 50 本的「全部」切到 2 本的「已完结」时，
+    // 旧偏移会落在列表外，出现一段空白。
+    LaunchedEffect(state.exploreExpandedFilter) { listState.scrollToItem(0) }
 
     LaunchedEffect(expanded.row.id) { listState.scrollToItem(0) }
     LaunchedEffect(listState, books.size, expanded.hasNext, expanded.loading) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .collect { last ->
-                if (last >= books.size - 6) viewModel.appendExploreExpanded()
+                // 筛选后列表为空时不要继续翻页：否则会在没有任何可见项的空屏上
+                // 反复请求后续页，既看不到进度也浪费全局限流额度。
+                if (last >= 0 && books.isNotEmpty() && last >= books.size - 5) viewModel.appendExploreExpanded()
             }
     }
 
     Column(Modifier.fillMaxSize()) {
         ExploreFilterRow(
             selected = state.exploreExpandedFilter,
+            counts = filterCounts,
+            total = expanded.books.size,
             onSelect = viewModel::setExploreExpandedFilter,
         )
         PullToRefresh(
@@ -325,6 +342,8 @@ internal fun ExploreExpandedScreen(
 @Composable
 private fun ExploreFilterRow(
     selected: ExploreExpandedFilter,
+    counts: Map<ExploreExpandedFilter, Int>,
+    total: Int,
     onSelect: (ExploreExpandedFilter) -> Unit,
 ) {
     LazyRow(
@@ -333,6 +352,7 @@ private fun ExploreFilterRow(
     ) {
         itemsIndexed(ExploreExpandedFilter.entries, key = { _, filter -> filter.name }) { _, filter ->
             val active = filter == selected
+            val count = counts[filter] ?: 0
             Box(
                 modifier = Modifier
                     .heightIn(min = UiDimens.touchMin)
@@ -354,7 +374,8 @@ private fun ExploreFilterRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    filter.label,
+                    // 计数让筛选条本身说明「点下去有没有结果」；总数 0 时不画无意义的 0。
+                    if (total > 0) "${filter.label} · $count" else filter.label,
                     fontSize = UiDimens.caption,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                     color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,

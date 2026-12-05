@@ -941,7 +941,8 @@ private fun ShelfTagEditorSheet(
     onRemoveTag: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var input by rememberSaveable { mutableStateOf("") }
+    // 输入框按书重置：连续管理多本书时不应把上一本没提交的标签带过去。
+    var input by rememberSaveable(entry.id) { mutableStateOf("") }
     // 当前书的标签排在前面，其余标签按索引顺序跟在后面。
     val orderedTags = remember(entry.tags, allTags) {
         (entry.tags + allTags).distinctBy { it.lowercase() }

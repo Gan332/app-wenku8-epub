@@ -79,6 +79,17 @@ class ExploreFeedTest {
     }
 
     @Test
+    fun tagRowsMergeCaseOnlyDuplicates() {
+        val rows = ExploreFeed.tagRows(listOf("Fantasy", "fantasy", "奇幻", " 奇幻 "))
+
+        assertEquals(
+            "官方标签与本地标签只差大小写时不能占两行",
+            listOf("Fantasy", "奇幻"),
+            rows.map { it.title },
+        )
+    }
+
+    @Test
     fun mergeCardsKeepsRankOrderDedupesAndPrefersCatalog() {
         val ids = listOf("2", "1", "2", "3")
         val catalog = mapOf(

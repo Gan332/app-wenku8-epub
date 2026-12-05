@@ -60,7 +60,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun SearchScreen(
     state: StudioUiState,
     viewModel: StudioViewModel,
-    onLogin: () -> Unit,
     /** 已由顶栏返回图标与系统返回键接管（0.19.0-alpha05）；保留参数只为兼容旧调用点。 */
     onClose: (() -> Unit)? = null,
 ) {
@@ -73,26 +72,14 @@ fun SearchScreen(
         // 搜索是独立全屏页：页名与返回都由顶栏给（PageChrome，0.19.0-alpha05），
         // 页内不再画同名大标题或「‹ 返回探索」文字按钮。
         Text(
-            "按书名或作者搜索；本地索引在断网时仍可用。",
+            when {
+                state.bookSource == BookSource.BILINOVEL -> "搜索哔哩轻小说；首次搜索可能需要输入图片验证码。"
+                state.loggedIn -> "搜索轻小说文库站内全量，可按书名或作者。"
+                else -> "当前未登录：检索本地书目；登录后可搜索站内全量。"
+            },
             fontSize = UiDimens.caption,
             color = secondaryTextColor(),
         )
-        if (state.bookSource == BookSource.WENKU8 && !state.loggedIn) {
-            Card(
-                Modifier.fillMaxWidth(),
-                cornerRadius = UiDimens.panelCorner,
-                insideMargin = PaddingValues(UiDimens.spaceM),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("搜索需要 wenku8 登录", fontSize = UiDimens.body)
-                    TextButton(text = "登录", onClick = onLogin)
-                }
-            }
-        }
         // 字段切换用 TabRow：两个平铺 TextButton 没有选中态，用户看不出当前按哪个字段搜。
         TabRow(
             tabs = listOf("按书名", "按作者"),
@@ -188,7 +175,14 @@ fun SearchScreen(
             if (state.searchPage > 0) {
                 EmptyState(title = "没有找到结果", description = "换个关键词，或去掉作者限定再试一次。")
             } else {
-                EmptyState(title = "输入关键词开始搜索", description = "支持书名与作者，按书名搜索走本地书目索引，断网也能用。")
+                EmptyState(
+                    title = "输入关键词开始搜索",
+                    description = when {
+                        state.bookSource == BookSource.BILINOVEL -> "输入书名或作者；首次搜索可能需要图片验证码。"
+                        state.loggedIn -> "输入书名或作者，搜索站内全量。"
+                        else -> "未登录时检索本地书目索引，可在设置页更新书目缓存。"
+                    },
+                )
             }
         } else {
             val listState = rememberLazyListState()

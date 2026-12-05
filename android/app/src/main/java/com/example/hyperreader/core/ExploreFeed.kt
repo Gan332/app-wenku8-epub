@@ -117,7 +117,8 @@ object ExploreFeed {
         tags.asSequence()
             .map(String::trim)
             .filter(String::isNotEmpty)
-            .distinct()
+            // 官方标签与本地索引可能只差大小写；先去重再截断，避免同一标签占两行。
+            .distinctBy { it.lowercase() }
             .take(TAG_ROW_LIMIT)
             .map { tag ->
                 ExploreFeedRow(

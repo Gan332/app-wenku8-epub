@@ -3,10 +3,12 @@ package com.example.hyperreader
 import com.example.hyperreader.core.ExploreBookDetail
 import com.example.hyperreader.core.ExploreBookSeed
 import com.example.hyperreader.core.ExploreFeed
+import com.example.hyperreader.core.ExploreFeedRow
 import com.example.hyperreader.core.ExploreRowKind
 import com.example.hyperreader.model.Book
 import com.example.hyperreader.model.SearchBook
 import com.example.hyperreader.ui.ExploreExpandedFilter
+import com.example.hyperreader.ui.ExploreRowState
 import com.example.hyperreader.ui.ExploreState
 import com.example.hyperreader.ui.StudioUiState
 import com.example.hyperreader.ui.StudioViewModel
@@ -220,6 +222,29 @@ class ExploreStateTest {
         assertEquals(listOf("2", "3"), ExploreState.filterExpandedBooks(books, ExploreExpandedFilter.COMPLETED).map { it.id })
         assertEquals(listOf("2", "3"), ExploreState.filterExpandedBooks(books, ExploreExpandedFilter.LONG).map { it.id })
         assertEquals(listOf("3"), ExploreState.filterExpandedBooks(books, ExploreExpandedFilter.VERY_LONG).map { it.id })
+    }
+
+    @Test
+    fun filterCountsAndTagRowsKeepOrderAndIgnoreCase() {
+        val books = listOf(
+            book("1").copy(status = "连载中", wordCount = 50_000),
+            book("2").copy(status = "已完本", wordCount = 150_000),
+            book("3").copy(status = "已完结", wordCount = 350_000),
+        )
+        val counts = ExploreState.filterCounts(books)
+        assertEquals(3, counts[ExploreExpandedFilter.ALL])
+        assertEquals(2, counts[ExploreExpandedFilter.COMPLETED])
+        assertEquals(2, counts[ExploreExpandedFilter.LONG])
+        assertEquals(1, counts[ExploreExpandedFilter.VERY_LONG])
+
+        val tagRows = listOf(
+            ExploreRowState(row = ExploreFeedRow(id = "tag-恋爱", title = "恋爱", kind = ExploreRowKind.TAG)),
+            ExploreRowState(row = ExploreFeedRow(id = "tag-校园", title = "校园", kind = ExploreRowKind.TAG)),
+        )
+        assertEquals(listOf("恋爱"), ExploreState.filterTagRows(tagRows, "恋").map { it.row.title })
+        assertEquals("恋爱", ExploreState.filterTagRows(tagRows, "  恋  ").single().row.title)
+        assertEquals(tagRows, ExploreState.filterTagRows(tagRows, ""))
+        assertTrue(ExploreState.filterTagRows(tagRows, "奇幻").isEmpty())
     }
 
     @Test

@@ -494,9 +494,30 @@ object ExploreState {
         filter: ExploreExpandedFilter,
     ): List<SearchBook> = when (filter) {
         ExploreExpandedFilter.ALL -> books
-        ExploreExpandedFilter.COMPLETED -> books.filter { it.status.contains("完结") || it.status.contains("完成") }
+        ExploreExpandedFilter.COMPLETED -> books.filter { it.isCompletedStatus() }
         ExploreExpandedFilter.LONG -> books.filter { (it.wordCount ?: 0L) >= 100_000L }
         ExploreExpandedFilter.VERY_LONG -> books.filter { (it.wordCount ?: 0L) >= 300_000L }
+    }
+
+    /**
+     * 每个筛选项下的书目数。筛选条直接显示计数，用户不用逐个点开才知道有没有内容。
+     *
+     * 空列表也返回四项（全部为 0），调用方无需判空；计数只依赖已加载的书，
+     * 不触发翻页，因此中文/字数筛选仍可在离线分页数据上使用。
+     */
+    fun filterCounts(books: List<SearchBook>): Map<ExploreExpandedFilter, Int> =
+        ExploreExpandedFilter.entries.associateWith { filter -> filterExpandedBooks(books, filter).size }
+
+    /**
+     * 分类页标签行的本地筛选。只匹配标签名，大小写不敏感；空查询返回全部。
+     *
+     * 放在状态层而不是 Composable 里，是为了让「筛选不影响取数、切 tab 后行顺序不变」
+     * 这条规则可以被单测锁定。
+     */
+    fun filterTagRows(rows: List<ExploreRowState>, query: String): List<ExploreRowState> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return rows
+        return rows.filter { it.row.title.contains(keyword, ignoreCase = true) }
     }
 
     /**
@@ -567,3 +588,7 @@ object ExploreState {
         },
     )
 }
+
+/** 源站状态文案不统一（完结 / 已完结 / 已完本 / 完成），统一按关键词判完成。 */
+private fun SearchBook.isCompletedStatus(): Boolean =
+    status.contains("完结") || status.contains("完本") || status.contains("完成")

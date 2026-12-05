@@ -118,7 +118,6 @@ import com.example.hyperreader.ui.phaseLabel
 import com.example.hyperreader.model.Chapter
 import com.example.hyperreader.model.ExportJob
 import com.example.hyperreader.model.JobStatus
-import com.example.hyperreader.model.SearchField
 import com.example.hyperreader.ui.ExportStep
 import com.example.hyperreader.ui.AuthorWorksScreen
 import com.example.hyperreader.ui.Motion
@@ -275,6 +274,11 @@ private fun StudioApp(
     val tabListStates = remember { mutableMapOf<StudioTab, LazyListState>() }
     fun tabListState(tab: StudioTab): LazyListState =
         tabListStates.getOrPut(tab) { LazyListState() }
+    // 探索页有三个子标签，行数差异很大；各自保留滚动位置，切换时不会把 A 标签的
+    // 偏移带到 B 标签（旧实现共用一个 state，切 tab 后必须强制回顶）。
+    val exploreListStates = remember { mutableMapOf<String, LazyListState>() }
+    fun exploreListState(tabId: String): LazyListState =
+        exploreListStates.getOrPut(tabId) { LazyListState() }
 
     // Cloudflare 拦截时自动弹验证窗口（用户亲手完成交互，通过后自动关闭并重试）
     LaunchedEffect(state.message) {
@@ -493,23 +497,11 @@ private fun StudioApp(
                     supportsWenku8Extras = !com.example.hyperreader.core.BilinovelIds.isBilinovel(
                         state.exploreDetail?.book?.id ?: state.exploreDetailSeed?.id.orEmpty(),
                     ),
-                    onTagClick = { tag ->
-                        if (state.bookSource == com.example.hyperreader.settings.BookSource.BILINOVEL) {
-                            viewModel.setSearchField(SearchField.TITLE)
-                            viewModel.setSearchQuery(tag)
-                            viewModel.setTab(StudioTab.EXPLORE)
-                            viewModel.searchBooks()
-                        } else {
-                            viewModel.setSearchField(SearchField.TITLE)
-                            viewModel.setSearchQuery(tag)
-                            viewModel.setTab(StudioTab.EXPLORE)
-                            viewModel.searchLocal()
-                        }
-                    },
+                    onTagClick = viewModel::openExploreTag,
                 )
                     "expanded" -> ExploreExpandedScreen(state = state, viewModel = viewModel)
                     "history" -> JobHistoryScreen(state, viewModel)
-                    "search" -> SearchScreen(state = state, viewModel = viewModel, onLogin = onLogin, onClose = null)
+                    "search" -> SearchScreen(state = state, viewModel = viewModel, onClose = null)
                     "bookmarks" -> BookmarkCenterScreen(
                         groups = bookmarkGroups,
                         bookshelf = state.bookshelf,
@@ -616,7 +608,7 @@ private fun StudioApp(
                 tabKey == "explore" -> ExploreScreen(
                     state = state,
                     viewModel = viewModel,
-                    listState = tabListState(StudioTab.EXPLORE),
+                    listState = exploreListState(state.selectedExploreTabId),
                 )
                 tabKey == "settings" -> SettingsScreen(
                     viewModel = viewModel,

@@ -444,9 +444,16 @@ class BilinovelExploreSource(private val http: Wenku8HttpClient) : ExploreSectio
             val cached = cachedHome?.books?.get(row.id)
             if (cached != null) return ExploreRowPage(if (page == 1) cached else emptyList())
         }
-        if (row.url.isBlank()) return ExploreRowPage(emptyList())
-        val url = pageUrl(row.url, page)
-        val resource = http.fetchTextInteractive(url, "bili:explore:${row.id}:$page", BilinovelUrls.BASE)
+        // 详情页点标签时只知道标签名，没有筛选链接；按名称从 /wenku/ 的 tagid 映射里找一次。
+        val target = if (row.kind == ExploreRowKind.TAG) {
+            tagRows().firstOrNull { it.title.equals(row.tag, ignoreCase = true) }
+                ?: return ExploreRowPage(emptyList())
+        } else {
+            row
+        }
+        if (target.url.isBlank()) return ExploreRowPage(emptyList())
+        val url = pageUrl(target.url, page)
+        val resource = http.fetchTextInteractive(url, "bili:explore:${target.id}:$page", BilinovelUrls.BASE)
         ensureReadable(resource.html)
         val parsed = BilinovelParser.parseBookList(resource.html, resource.finalUrl, page)
         return ExploreRowPage(parsed.books, parsed.hasNext)
