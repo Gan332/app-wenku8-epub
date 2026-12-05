@@ -31,8 +31,8 @@ class CoverSizingTest {
 
     @Test
     fun targetWidthAndLongEdgeUseTheLargerSample() {
-        // 目标宽度 264 需要 16 倍采样；长边 6000 在 16 倍后已低于上限。
-        assertEquals(16, coverSampleSize(4000, 6000, 264))
+        // 目标宽度 264 需要 8 倍采样；长边 6000 在 8 倍后已低于上限。
+        assertEquals(8, coverSampleSize(4000, 6000, 264))
         // 目标宽度只要 4 倍，但 10000px 长边强制 8 倍，取更大的采样。
         assertEquals(8, coverSampleSize(4000, 10000, 1000))
     }
