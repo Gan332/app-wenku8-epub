@@ -60,6 +60,12 @@ class SettingsRepository(private val context: Context) {
      */
     val directEntry: Flow<DirectEntry> = data.safeData().map { DirectEntry.fromName(it[DIRECT_ENTRY]) }
 
+    /** 应用书源；默认 wenku8，非法值回退 wenku8。 */
+    val bookSource: Flow<BookSource> = data.safeData().map { BookSource.fromName(it[BOOK_SOURCE]) }
+
+    /** 应用更新通道；默认正式版。 */
+    val updateChannel: Flow<UpdateChannel> = data.safeData().map { UpdateChannel.fromName(it[UPDATE_CHANNEL]) }
+
     /** 在线阅读数据源；默认内置解析，非法值同样回退内置。 */
     val onlineSource: Flow<OnlineSource> = data.safeData().map { OnlineSource.fromName(it[ONLINE_SOURCE]) }
 
@@ -147,6 +153,8 @@ class SettingsRepository(private val context: Context) {
 
     /** 切换首选直连入口；只影响之后发出的请求，不影响已落库的 URL。 */
     suspend fun setDirectEntry(entry: DirectEntry) = edit { it[DIRECT_ENTRY] = entry.name }
+    suspend fun setBookSource(source: BookSource) = edit { it[BOOK_SOURCE] = source.name }
+    suspend fun setUpdateChannel(channel: UpdateChannel) = edit { it[UPDATE_CHANNEL] = channel.name }
     suspend fun setOnlineSource(source: OnlineSource) = edit { it[ONLINE_SOURCE] = source.name }
     suspend fun setRefreshRate(rate: RefreshRate) = edit { it[REFRESH_RATE] = rate.name }
     suspend fun setAutoCheckUpdates(value: Boolean) = edit { it[AUTO_CHECK_UPDATES] = value }
@@ -221,6 +229,10 @@ class SettingsRepository(private val context: Context) {
 
         /** 首选直连入口（`DirectEntry.name`）；缺省或非法值视为 `.net`。 */
         val DIRECT_ENTRY = stringPreferencesKey("direct_entry")
+        /** 应用书源（`BookSource.name`）；缺省或非法值视为 wenku8。 */
+        val BOOK_SOURCE = stringPreferencesKey("book_source")
+        /** 应用更新通道（`UpdateChannel.name`）；缺省或非法值视为正式版。 */
+        val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         /** 在线阅读数据源（`OnlineSource.name`）；缺省或非法值视为 LNR 书源。 */
         val ONLINE_SOURCE = stringPreferencesKey("online_source")
         /** 屏幕刷新率策略（`RefreshRate.name`）；缺省或非法值视为自适应。 */

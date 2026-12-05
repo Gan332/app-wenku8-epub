@@ -70,7 +70,11 @@ data class ExploreExpandedState(
 object ExploreState {
     /** 默认标签页结构；ViewModel 初始化状态时调用。 */
     fun initialSections(today: YearMonth = YearMonth.now()): List<ExploreSectionState> =
-        ExploreFeed.sections(today).map { section -> ExploreSectionState(section = section) }
+        initialSections(ExploreFeed.sections(today))
+
+    /** 按书源给出的标签页定义建立初始状态（切换书源时使用）。 */
+    fun initialSections(sections: List<ExploreSection>): List<ExploreSectionState> =
+        sections.map { section -> ExploreSectionState(section = section) }
 
     /** 当前选中的标签页。 */
     fun selectedSection(state: StudioUiState): ExploreSectionState? =

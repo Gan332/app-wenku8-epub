@@ -3,6 +3,12 @@ package com.example.hyperreader
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.example.hyperreader.core.AndroidCookieJar
+import com.example.hyperreader.core.BilinovelBookSource
+import com.example.hyperreader.core.BilinovelDetailRepository
+import com.example.hyperreader.core.BilinovelExploreSource
+import com.example.hyperreader.core.BilinovelIds
+import com.example.hyperreader.core.BilinovelSearchProvider
 import com.example.hyperreader.core.BookshelfUpdateChecker
 import com.example.hyperreader.core.CatalogSearchField
 import com.example.hyperreader.core.Wenku8BookSource
@@ -117,6 +123,25 @@ class Wenku8Application : Application() {
     }
     val catalogRepository: com.example.hyperreader.core.CatalogRepository by lazy { com.example.hyperreader.core.CatalogRepository(this) }
 
+    /** 哔哩轻小说传输层：独立客户端，无 wenku8 会话；Cookie 与搜索验证码共用。 */
+    private val bilinovelHttp by lazy {
+        Wenku8HttpClient(File(cacheDir, "bilinovel"), AndroidCookieJar())
+    }
+
+    val bilinovelSearchProvider: BilinovelSearchProvider by lazy { BilinovelSearchProvider(bilinovelHttp) }
+
+    val bilinovelExploreSource: BilinovelExploreSource by lazy { BilinovelExploreSource(bilinovelHttp) }
+
+    val bilinovelBookSource: BilinovelBookSource by lazy {
+        BilinovelBookSource(
+            http = bilinovelHttp,
+            search = bilinovelSearchProvider,
+            explore = bilinovelExploreSource,
+        )
+    }
+
+    val bilinovelDetailRepository: BilinovelDetailRepository by lazy { BilinovelDetailRepository(this) }
+
     /**
      * 探索页书籍详情：**只走公开 API**，与创建/导出的解析管线（[jobManager]）完全分开。
      * 见 `ExploreDetailRepository` 的类注释。
@@ -138,13 +163,25 @@ class Wenku8Application : Application() {
         OnlineReaderSource(onlineChapterCache, Wenku8TextFetcher(jobManager.httpClient()), onlineIndexStore)
     }
 
-    /** 实际联网的在线阅读源（忽略离线模式）。缓存任务与更新检查必须用它。 */
-    suspend fun networkOnlineReadingSource(): com.example.hyperreader.reader.OnlineReadingSource =
-        if (settingsRepository.onlineSource.first() == com.example.hyperreader.settings.OnlineSource.LNR) {
+    /**
+     * 实际联网的在线阅读源（忽略离线模式）。缓存任务与更新检查必须用它。
+     *
+     * [bookId] 为编码后的书架/阅读器 id：哔哩轻小说的 id 带 20 亿偏移，
+     * 据此切换到对应书源；为空时按设置里的默认书源。
+     */
+    suspend fun networkOnlineReadingSource(bookId: String? = null): com.example.hyperreader.reader.OnlineReadingSource {
+        val bilinovel = if (bookId.isNullOrBlank()) {
+            settingsRepository.bookSource.first() == com.example.hyperreader.settings.BookSource.BILINOVEL
+        } else {
+            BilinovelIds.isBilinovel(bookId)
+        }
+        if (bilinovel) return bilinovelOnlineReaderSource
+        return if (settingsRepository.onlineSource.first() == com.example.hyperreader.settings.OnlineSource.LNR) {
             lnrOnlineReaderSource
         } else {
             onlineReaderSource
         }
+    }
 
     /**
      * 阅读器使用的在线阅读源。
@@ -152,16 +189,16 @@ class Wenku8Application : Application() {
      * 离线模式开启时返回只读缓存的包装，**连目录都不会先打源站**，
      * 保证用户主动选择的「零流量」真的成立。
      */
-    suspend fun currentOnlineReadingSource(): com.example.hyperreader.reader.OnlineReadingSource =
+    suspend fun currentOnlineReadingSource(bookId: String? = null): com.example.hyperreader.reader.OnlineReadingSource =
         if (settingsRepository.offlineMode.first()) {
             com.example.hyperreader.reader.OfflineOnlineReadingSource(onlineChapterCache, onlineIndexStore)
         } else {
-            networkOnlineReadingSource()
+            networkOnlineReadingSource(bookId)
         }
 
     /** 书架更新检查：抓公开目录，受全局限流约束。 */
     val bookshelfUpdateChecker: BookshelfUpdateChecker by lazy {
-        BookshelfUpdateChecker(bookshelfRepository, { networkOnlineReadingSource() })
+        BookshelfUpdateChecker(bookshelfRepository, { entry -> networkOnlineReadingSource(entry.bookId) })
     }
 
     /**
@@ -184,6 +221,15 @@ class Wenku8Application : Application() {
         )
     }
 
+    /** 哔哩轻小说版在线阅读；与 wenku8 共用正文与目录缓存。 */
+    val bilinovelOnlineReaderSource: LnrOnlineReadingSource by lazy {
+        LnrOnlineReadingSource(
+            bookSource = bilinovelBookSource,
+            cache = onlineChapterCache,
+            indexStore = onlineIndexStore,
+        )
+    }
+
     /**
      * 「缓存全书」任务：按当前设置的在线阅读数据源逐章下载。
      *
@@ -192,7 +238,7 @@ class Wenku8Application : Application() {
      */
     val onlineBookCacheManager: OnlineBookCacheManager by lazy {
         OnlineBookCacheManager(
-            sourceProvider = { networkOnlineReadingSource() },
+            sourceProvider = { bookId -> networkOnlineReadingSource(bookId) },
             cache = onlineChapterCache,
             indexStore = onlineIndexStore,
             canDownload = {

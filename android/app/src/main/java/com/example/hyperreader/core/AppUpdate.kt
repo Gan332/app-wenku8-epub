@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.example.hyperreader.BuildConfig
+import com.example.hyperreader.settings.UpdateChannel
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -34,6 +35,8 @@ data class AppRelease(
     val apkUrl: String,
     val sizeBytes: Long,
     val publishedAt: String,
+    /** true = GitHub Actions 的 ci-latest 产物，不是正式 Release。 */
+    val isCi: Boolean = false,
 )
 
 /**
@@ -136,6 +139,8 @@ internal fun parseAppReleases(payload: String): List<AppRelease> {
             ?: return@mapNotNull null
         val version = release.tagName.trim().removePrefix("v").removePrefix("V").ifBlank { release.name.trim() }
         if (version.isBlank()) return@mapNotNull null
+        // `ci-latest` 等滚动标签没有可比较的版本号，不能混进正式更新候选。
+        if (AppVersion.parse(version) == null) return@mapNotNull null
         AppRelease(
             versionName = version,
             tagName = release.tagName,
@@ -165,6 +170,7 @@ private fun assetPriority(name: String): Int = when {
 }
 
 internal const val APP_UPDATE_PROXY_PREFIX = "https://gh-proxy.org/"
+internal const val APP_UPDATE_PROXY_PREFIX_V4 = "https://v4.gh-proxy.org/"
 
 /**
  * 把本仓库的 GitHub Release APK 直链改写成 gh-proxy.org 前缀。
@@ -206,19 +212,54 @@ class AppUpdateRepository(context: Context) {
         .followRedirects(true)
         .build()
 
-    /** 返回比 [currentVersion] 更新的最新 Release；没有则返回 null。 */
-    suspend fun check(currentVersion: String): AppRelease? = withContext(Dispatchers.IO) {
+    /**
+     * 返回比 [currentVersion] 更新的最新版本；没有则返回 null。
+     *
+     * [channel] 为 [UpdateChannel.CI] 时固定读取 `ci-latest` 的 Actions 产物，
+     * 即使版本号相同也允许下载（CI 构建可能只是同一版本的更新提交）。
+     */
+    suspend fun check(currentVersion: String, channel: UpdateChannel = UpdateChannel.RELEASE): AppRelease? =
+        withContext(Dispatchers.IO) {
+            if (channel == UpdateChannel.CI) return@withContext checkCi(currentVersion)
+            val request = Request.Builder()
+                .url(RELEASES_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", userAgent)
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("检查更新失败：HTTP ${response.code}")
+                val payload = response.body?.string().orEmpty()
+                if (payload.isBlank()) throw IOException("检查更新失败：响应为空。")
+                selectLatestAppRelease(parseAppReleases(payload), currentVersion)
+            }
+        }
+
+    private fun checkCi(currentVersion: String): AppRelease {
         val request = Request.Builder()
-            .url(RELEASES_URL)
+            .url(CI_RELEASE_URL)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", userAgent)
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("检查更新失败：HTTP ${response.code}")
+            if (!response.isSuccessful) throw IOException("检查 CI 构建失败：HTTP ${response.code}")
             val payload = response.body?.string().orEmpty()
-            if (payload.isBlank()) throw IOException("检查更新失败：响应为空。")
-            selectLatestAppRelease(parseAppReleases(payload), currentVersion)
+            if (payload.isBlank()) throw IOException("检查 CI 构建失败：响应为空。")
+            val release = runCatching { appUpdateJson.decodeFromString<GitHubRelease>(payload) }
+                .getOrElse { throw IOException("检查 CI 构建失败：响应格式错误。") }
+            val asset = release.assets.firstOrNull {
+                it.name.equals("app-release.apk", ignoreCase = true) && it.downloadUrl.startsWith("https://")
+            } ?: throw IOException("ci-latest 还没有可用的 app-release.apk。")
+            return AppRelease(
+                versionName = currentVersion + "-ci",
+                tagName = "ci-latest",
+                notes = "GitHub Actions 最新 CI 构建，可能不稳定。\n\n" + release.body.trim(),
+                apkUrl = CI_APK_URL,
+                sizeBytes = asset.size,
+                publishedAt = release.publishedAt,
+                isCi = true,
+            )
         }
     }
 
@@ -228,7 +269,8 @@ class AppUpdateRepository(context: Context) {
      * 下载先写 `.part` 临时文件，校验包名与版本通过后才改名，避免半截文件被安装。
      */
     suspend fun download(release: AppRelease, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
-        val url = validateDownloadUrl(proxyDownloadUrl(release.apkUrl))
+        val url = if (release.isCi) validateDownloadUrl(release.apkUrl)
+        else validateDownloadUrl(proxyDownloadUrl(release.apkUrl))
         val directory = File(appContext.cacheDir, "app-update").apply { mkdirs() }
         val safeVersion = release.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val target = File(directory, "hyperreader-$safeVersion.apk")
@@ -263,7 +305,7 @@ class AppUpdateRepository(context: Context) {
                 }
             }
             if (temp.length() <= 0L) throw IOException("下载更新失败：文件为空。")
-            validateApk(temp)
+            validateApk(temp, allowSameVersion = release.isCi)
             if (target.exists()) target.delete()
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)
@@ -280,8 +322,12 @@ class AppUpdateRepository(context: Context) {
     private fun validateDownloadUrl(raw: String): HttpUrl {
         val url = raw.toHttpUrlOrNull() ?: throw IOException("更新地址无效。")
         if (url.scheme != "https") throw IOException("更新地址必须使用 HTTPS。")
-        if (url.host != "gh-proxy.org") throw IOException("更新地址必须经 gh-proxy.org 下载。")
-        val embedded = raw.removePrefix(APP_UPDATE_PROXY_PREFIX).toHttpUrlOrNull()
+        if (url.host != "gh-proxy.org" && url.host != "v4.gh-proxy.org") {
+            throw IOException("更新地址必须经 gh-proxy.org 下载。")
+        }
+        val embedded = raw.removePrefix(APP_UPDATE_PROXY_PREFIX)
+            .removePrefix(APP_UPDATE_PROXY_PREFIX_V4)
+            .toHttpUrlOrNull()
             ?: throw IOException("更新地址无效。")
         if (embedded.scheme != "https" || !isTrustedReleaseUrl(embedded)) {
             throw IOException("更新地址不受信任。")
@@ -289,7 +335,7 @@ class AppUpdateRepository(context: Context) {
         return url
     }
 
-    private fun validateApk(file: File) {
+    private fun validateApk(file: File, allowSameVersion: Boolean = false) {
         val info = appContext.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
             ?: throw IOException("下载的安装包无效。")
         if (info.packageName != appContext.packageName) throw IOException("安装包包名不匹配。")
@@ -297,11 +343,15 @@ class AppUpdateRepository(context: Context) {
             ?: throw IOException("安装包版本信息无效。")
         val current = AppVersion.parse(BuildConfig.VERSION_NAME)
             ?: throw IOException("当前版本信息无效。")
-        if (candidate <= current) throw IOException("安装包版本不高于当前版本。")
+        if (candidate < current || (!allowSameVersion && candidate == current)) {
+            throw IOException("安装包版本不高于当前版本。")
+        }
     }
 
     companion object {
         private const val RELEASES_URL = "https://api.github.com/repos/Gan332/app-wenku8-epub/releases?per_page=30"
+        private const val CI_RELEASE_URL = "https://api.github.com/repos/Gan332/app-wenku8-epub/releases/tags/ci-latest"
+        const val CI_APK_URL = "https://v4.gh-proxy.org/https://github.com/Gan332/app-wenku8-epub/releases/download/ci-latest/app-release.apk"
     }
 }
 

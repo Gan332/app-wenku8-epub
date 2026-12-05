@@ -16,7 +16,20 @@ object Wenku8Url {
     private val ENTRY_HOSTS = domains.toSet()
 
     /** 封面与插图 CDN；`pic.777743.xyz` 是站点 2026 年启用的新图床（非 wenku8 域名，只承载图片）。 */
-    private val imageHosts = listOf("img.wenku8.com", "pic.wenku8.com", "pic.777743.xyz")
+    private val imageHosts = listOf("img.wenku8.com", "pic.wenku8.com", "pic.777743.xyz", "img3.readpai.com")
+
+    /**
+     * 哔哩轻小说（bilinovel / linovelib）域名。
+     *
+     * 它是**独立书源**，不是 wenku8 镜像：不参与 [isEntryHost] 的入口轮换，
+     * 也不携带 wenku8 会话 Cookie（[carriesSession] 仍只认 wenku8 自身域名）。
+     */
+    private val sourceHosts = listOf("linovelib.com", "bilinovel.net", "bilinovel.com")
+
+    fun isSourceHost(host: String?): Boolean {
+        val value = host?.lowercase() ?: return false
+        return sourceHosts.any { value == it || value.endsWith(".$it") }
+    }
 
     /** 封面 CDN（源站相对路径 `/image/…` 落在这里）。 */
     private const val IMAGE_CDN = "https://img.wenku8.com"
@@ -47,7 +60,7 @@ object Wenku8Url {
      */
     fun isAllowedHost(host: String?): Boolean {
         val value = host?.lowercase() ?: return false
-        if (isDirectHost(value)) return true
+        if (isDirectHost(value) || isSourceHost(value)) return true
         return Wenku8Endpoint.isRelayActive() && value == Wenku8Endpoint.relayHost()
     }
 
@@ -64,7 +77,7 @@ object Wenku8Url {
 
     fun assertAllowed(value: String): URI {
         val uri = parseUrl(value)
-        if (!isAllowedHost(uri.host)) throw Wenku8Exception("只允许访问 wenku8 来源。", "UNSUPPORTED_HOST")
+        if (!isAllowedHost(uri.host)) throw Wenku8Exception("只允许访问受支持的书源。", "UNSUPPORTED_HOST")
         return uri
     }
 
@@ -77,13 +90,13 @@ object Wenku8Url {
      */
     fun assertAllowedImage(value: String): URI {
         val uri = parseUrl(value)
-        if (!isAllowedImageHost(uri.host)) throw Wenku8Exception("只允许访问 wenku8 来源。", "UNSUPPORTED_HOST")
+        if (!isAllowedImageHost(uri.host)) throw Wenku8Exception("只允许访问受支持的书源。", "UNSUPPORTED_HOST")
         return uri
     }
 
     fun isAllowedImageHost(host: String?): Boolean {
         val value = host?.lowercase() ?: return false
-        return isAllowedHost(value) || imageHosts.any { value == it }
+        return isAllowedHost(value) || imageHosts.any { value == it || value.endsWith(".$it") }
     }
 
     private fun parseUrl(value: String): URI {
@@ -121,7 +134,7 @@ object Wenku8Url {
                 else -> trimmed
             }
         }
-        if (imageHosts.any { host == it }) {
+        if (imageHosts.any { host == it } || isSourceHost(host)) {
             return if (uri.scheme.equals("http", ignoreCase = true)) "https://$host$path$query" else trimmed
         }
         return trimmed

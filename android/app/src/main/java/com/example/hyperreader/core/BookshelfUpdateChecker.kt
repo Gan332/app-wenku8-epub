@@ -25,7 +25,7 @@ sealed interface UpdateCheckOutcome {
  */
 class BookshelfUpdateChecker(
     private val repository: BookshelfRepository,
-    private val sourceProvider: suspend () -> OnlineReadingSource,
+    private val sourceProvider: suspend (BookshelfEntry) -> OnlineReadingSource,
 ) {
     suspend fun check(
         entry: BookshelfEntry,
@@ -34,7 +34,7 @@ class BookshelfUpdateChecker(
         if (!entry.isRemoteSource) {
             return UpdateCheckOutcome.Skipped(entry, "本地书不检查更新")
         }
-        val loaded = sourceProvider().loadIndex(entry.bookId, entry.title, entry.author)
+        val loaded = sourceProvider(entry).loadIndex(entry.bookId, entry.title, entry.author)
         return when (loaded) {
             is OnlineReaderResult.Ready -> {
                 val chapters = loaded.value.catalog.chapters

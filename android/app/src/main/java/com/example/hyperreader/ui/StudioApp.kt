@@ -490,11 +490,21 @@ private fun StudioApp(
                         (state.exploreDetail?.book?.id ?: state.exploreDetailId ?: state.exploreDetailSeed?.id)
                             ?.let(viewModel::expandAuthor)
                     },
+                    supportsWenku8Extras = !com.example.hyperreader.core.BilinovelIds.isBilinovel(
+                        state.exploreDetail?.book?.id ?: state.exploreDetailSeed?.id.orEmpty(),
+                    ),
                     onTagClick = { tag ->
-                        viewModel.setSearchField(SearchField.TITLE)
-                        viewModel.setSearchQuery(tag)
-                        viewModel.setTab(StudioTab.EXPLORE)
-                        viewModel.searchLocal()
+                        if (state.bookSource == com.example.hyperreader.settings.BookSource.BILINOVEL) {
+                            viewModel.setSearchField(SearchField.TITLE)
+                            viewModel.setSearchQuery(tag)
+                            viewModel.setTab(StudioTab.EXPLORE)
+                            viewModel.searchBooks()
+                        } else {
+                            viewModel.setSearchField(SearchField.TITLE)
+                            viewModel.setSearchQuery(tag)
+                            viewModel.setTab(StudioTab.EXPLORE)
+                            viewModel.searchLocal()
+                        }
                     },
                 )
                     "expanded" -> ExploreExpandedScreen(state = state, viewModel = viewModel)
@@ -525,7 +535,11 @@ private fun StudioApp(
                                             .firstOrNull { it.bookId == group.hostBookId }?.author.orEmpty(),
                                         bookshelfId = state.bookshelf
                                             .firstOrNull { it.bookId == group.hostBookId }?.id
-                                            ?: "wenku8:${group.hostBookId}",
+                                            ?: if (com.example.hyperreader.core.BilinovelIds.isBilinovel(group.hostBookId)) {
+                                                "bilinovel:${group.hostBookId}"
+                                            } else {
+                                                "wenku8:${group.hostBookId}"
+                                            },
                                     ),
                                 )
                             }

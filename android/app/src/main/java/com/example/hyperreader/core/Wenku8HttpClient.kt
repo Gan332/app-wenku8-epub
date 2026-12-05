@@ -75,6 +75,54 @@ class Wenku8HttpClient(private val cacheDirectory: File, private val sessionCook
         TextResource(decodeHtml(result.bytes, result.contentType), result.finalUrl, result.contentType)
     }
 
+    /** 读取任意二进制资源（验证码图片等），仍走同一套白名单、限流与大小限制。 */
+    suspend fun fetchBytes(url: String, jobId: String, referer: String? = null, image: Boolean = false): ByteArray = withContext(Dispatchers.IO) {
+        execute(url, jobId, 16 * 1024 * 1024, referer, HttpRateLimiter.Mode.INTERACTIVE, image).bytes
+    }
+
+    /**
+     * 提交表单（哔哩轻小说搜索验证码）。
+     *
+     * 只用于用户主动提交的搜索验证；白名单、内网拦截、限流与 403 挑战判定与 GET 一致。
+     * 302 跳转按 GET 重新取回，避免把表单重复提交到结果页。
+     */
+    suspend fun postForm(url: String, fields: Map<String, String>, jobId: String, referer: String? = null): TextResource = withContext(Dispatchers.IO) {
+        val target = validateUrl(url)
+        HttpRateLimiter.acquire(HttpRateLimiter.Mode.INTERACTIVE)
+        val form = okhttp3.FormBody.Builder().apply {
+            fields.forEach { (key, value) -> add(key, value) }
+        }.build()
+        val request = Request.Builder()
+            .url(target)
+            .header("User-Agent", Wenku8NetProtocols.USER_AGENT)
+            .apply {
+                Wenku8NetProtocols.headers().forEach { (name, value) -> header(name, value) }
+            }
+            .apply { if (!referer.isNullOrBlank()) header("Referer", referer) }
+            .post(form)
+            .build()
+        val call = client.newCall(request)
+        activeCalls.getOrPut(jobId) { java.util.Collections.synchronizedSet(mutableSetOf()) }.add(call)
+        try {
+            call.execute().use { response ->
+                if (response.code in REDIRECT_CODES) {
+                    val location = response.header("Location")
+                    val next = location?.let { target.resolve(it)?.toString() }
+                    if (next != null) return@withContext fetchTextInteractive(next, jobId, referer)
+                }
+                if (!response.isSuccessful) {
+                    val code = if (response.code == 403) "UPSTREAM_CHALLENGE" else "HTTP_${response.code}"
+                    throw Wenku8Exception("请求失败：HTTP ${response.code}", code)
+                }
+                val contentType = response.header("Content-Type").orEmpty()
+                val bytes = decodeHttpContent(response.body?.bytes() ?: ByteArray(0), response.header("Content-Encoding").orEmpty())
+                TextResource(decodeHtml(bytes, contentType), response.request.url.toString(), contentType)
+            }
+        } finally {
+            activeCalls[jobId]?.remove(call)
+        }
+    }
+
     suspend fun downloadImage(url: String, referer: String, jobId: String, name: String): DownloadedResource = withContext(Dispatchers.IO) {
         val result = execute(url, jobId, 30 * 1024 * 1024, referer, image = true)
         val type = detectImage(result.bytes, result.contentType) ?: throw Wenku8Exception("不支持的图片格式。", "UNSUPPORTED_IMAGE")
@@ -280,7 +328,7 @@ class Wenku8HttpClient(private val cacheDirectory: File, private val sessionCook
         if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) throw Wenku8Exception("网址不能包含用户名或密码。", "URL_CREDENTIALS")
         // 图片走图片白名单（多放行站点自有图床 pic.777743.xyz，AGENTS §4.2）；页面/接口仍严格三域
         val allowed = if (image) Wenku8Url.isAllowedImageHost(parsed.host) else Wenku8Url.isAllowedHost(parsed.host)
-        if (!allowed) throw Wenku8Exception("只允许访问 wenku8 来源。", "UNSUPPORTED_HOST")
+        if (!allowed) throw Wenku8Exception("只允许访问受支持的书源。", "UNSUPPORTED_HOST")
         try {
             InetAddress.getAllByName(parsed.host).forEach { address ->
                 if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) {

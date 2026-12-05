@@ -51,7 +51,7 @@ data class OnlineCacheJob(
  * - **不碰登录**：目录与正文都是匿名公开页；遇到登录墙直接失败并提示。
  */
 class OnlineBookCacheManager(
-    private val sourceProvider: suspend () -> OnlineReadingSource,
+    private val sourceProvider: suspend (String) -> OnlineReadingSource,
     private val cache: OnlineChapterCache,
     private val indexStore: OnlineIndexStore,
     /** 网络策略：返回 false 时直接拒绝开始（例如「仅 WiFi」下处于移动网络）。 */
@@ -172,7 +172,7 @@ class OnlineBookCacheManager(
                 fail(id, "已开启「仅 WiFi 缓存」，当前网络为移动数据")
                 return
             }
-            val source = sourceProvider()
+            val source = sourceProvider(id)
             val loaded = source.loadIndex(id, displayTitle, author)
             val index = when (loaded) {
                 is OnlineReaderResult.Ready -> loaded.value

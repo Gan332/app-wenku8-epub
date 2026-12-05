@@ -801,6 +801,7 @@ private fun BookshelfCard(
 private fun BookshelfSource.displayLabel(): String = when (this) {
     BookshelfSource.LOCAL_EPUB -> "本地 EPUB"
     BookshelfSource.WENKU8 -> "Wenku8"
+    BookshelfSource.BILINOVEL -> "哔哩轻小说"
 }
 
 /**
@@ -873,17 +874,19 @@ private fun BookEntryMenu(
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
                 )
-                // 0.17.0：导出从「创建 tab」下沉为书籍菜单里的次级动作
-                TextButton(
-                    text = "导出 EPUB",
-                    onClick = { act { viewModel.startExportFromShelf(entry) } },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
-                )
-                TextButton(
-                    text = "同作者作品",
-                    onClick = { act { viewModel.expandAuthor(entry.bookId) } },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
-                )
+                if (entry.source != BookshelfSource.BILINOVEL) {
+                    // 0.17.0：导出从「创建 tab」下沉为书籍菜单里的次级动作
+                    TextButton(
+                        text = "导出 EPUB",
+                        onClick = { act { viewModel.startExportFromShelf(entry) } },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
+                    )
+                    TextButton(
+                        text = "同作者作品",
+                        onClick = { act { viewModel.expandAuthor(entry.bookId) } },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
+                    )
+                }
                 TextButton(
                     text = "检查更新",
                     onClick = { act { viewModel.checkUpdate(entry) } },

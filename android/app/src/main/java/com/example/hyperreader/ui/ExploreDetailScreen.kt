@@ -73,6 +73,8 @@ fun ExploreDetailScreen(
     onReadChapter: (com.example.hyperreader.model.Chapter) -> Unit = {},
     /** 直接用指定引擎导出 EPUB（两个小按钮各对应一个引擎）。 */
     onExport: (com.example.hyperreader.settings.EpubEngine) -> Unit = {},
+    /** 哔哩轻小说暂不支持导出与同作者聚合；为 false 时隐藏这两个入口。 */
+    supportsWenku8Extras: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val book = detail?.book
@@ -231,7 +233,7 @@ fun ExploreDetailScreen(
                                     text = "同作者",
                                     onClick = onSameAuthor,
                                     // 详情接口失败时仍可用：bookId 来自 seed，够定位作者
-                                    enabled = bookId.isNotBlank(),
+                                    enabled = supportsWenku8Extras && bookId.isNotBlank(),
                                     modifier = Modifier.weight(1f).heightIn(min = UiDimens.touchMin),
                                 )
                             }
@@ -239,7 +241,7 @@ fun ExploreDetailScreen(
                         // —— 两种 EPUB 导出引擎（小按钮，并排）——
                         // 直接用本页已加载的目录建任务，不经过创建流程的选章步骤；
                         // 引擎按任务指定，不受设置里的全局选择影响。
-                        if (detail != null && detail.chapters.isNotEmpty()) {
+                        if (supportsWenku8Extras && detail != null && detail.chapters.isNotEmpty()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS),

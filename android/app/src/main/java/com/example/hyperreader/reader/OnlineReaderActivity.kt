@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.hyperreader.Wenku8Application
+import com.example.hyperreader.core.BilinovelIds
 import com.example.hyperreader.ui.AppMiuixTheme
 import com.example.hyperreader.ui.SyncSystemBars
 import com.example.hyperreader.ui.UiDimens
@@ -75,7 +76,7 @@ class OnlineReaderActivity : ComponentActivity() {
         bookTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         bookshelfId = intent.getStringExtra(EXTRA_BOOKSHELF_ID)
             ?.takeIf(String::isNotBlank)
-            ?: "wenku8:$hostBookId"
+            ?: defaultBookshelfId(hostBookId)
         if (hostBookId.isBlank()) {
             finish()
             return
@@ -99,7 +100,7 @@ class OnlineReaderActivity : ComponentActivity() {
             // 设置里选的是「下次打开阅读器」生效；这里只在打开时读一次，
             // 避免阅读中途切换数据源导致页轴与缓存错位。
             // 离线模式开启时拿到的是只读缓存的包装，目录与正文都不发网络请求。
-            val source = withContext(Dispatchers.IO) { app.currentOnlineReadingSource() }
+            val source = withContext(Dispatchers.IO) { app.currentOnlineReadingSource(hostBookId) }
             val result = withContext(Dispatchers.IO) {
                 source.loadIndex(
                     hostBookId,
@@ -115,7 +116,11 @@ class OnlineReaderActivity : ComponentActivity() {
                     val book = BookEntity(
                         id = readerBookId,
                         title = bookTitle.ifBlank { "未命名轻小说" },
-                        uri = "wenku8://" + index.catalog.bookId,
+                        uri = if (BilinovelIds.isBilinovel(hostBookId)) {
+                            "bilinovel://" + index.catalog.bookId
+                        } else {
+                            "wenku8://" + index.catalog.bookId
+                        },
                         format = BookFormat.UNKNOWN.name,
                     )
                     val repository = OnlineReaderRepository(
@@ -182,7 +187,7 @@ class OnlineReaderActivity : ComponentActivity() {
                     if (result.code == "UPSTREAM_CHALLENGE") {
                         // 不自动弹窗：403 是常态策略而非可点击的挑战，自动打断没有意义；
                         // 只给错误页加一个「打开验证页」按钮，由用户自己决定何时验证。
-                        showOpenError(result.message, canVerify = true)
+                        showOpenError(result.message, canVerify = !BilinovelIds.isBilinovel(hostBookId))
                     } else {
                         showOpenError(result.message)
                     }
@@ -191,6 +196,9 @@ class OnlineReaderActivity : ComponentActivity() {
     }
 
     /** 目录点了本次阅读起点之前的章节：从该章重建页轴（页轴只向后生长，不能前插）。 */
+    private fun defaultBookshelfId(bookId: String): String =
+        if (BilinovelIds.isBilinovel(bookId)) "bilinovel:$bookId" else "wenku8:$bookId"
+
     private fun reopenAtChapter(chapterId: String) {
         val next = Intent(this, OnlineReaderActivity::class.java)
             .putExtra(EXTRA_BOOK_ID, hostBookId)
@@ -287,7 +295,7 @@ fun onlineReaderIntent(
     bookId: String,
     title: String,
     author: String,
-    bookshelfId: String = "wenku8:$bookId",
+    bookshelfId: String = if (BilinovelIds.isBilinovel(bookId)) "bilinovel:$bookId" else "wenku8:$bookId",
     /** 指定起始章（详情页目录点击）；给定后从该章第一页开始，旧页进度不再适用。 */
     startChapterId: String? = null,
 ): Intent = Intent(context, OnlineReaderActivity::class.java)

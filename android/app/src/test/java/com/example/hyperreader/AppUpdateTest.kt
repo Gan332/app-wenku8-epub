@@ -39,7 +39,7 @@ class AppUpdateTest {
     fun releaseParsingPrefersReleaseApkAndSkipsDrafts() {
         val releases = parseAppReleases(RELEASES)
 
-        assertEquals(3, releases.size)
+        assertEquals("ci-latest 没有可比较的版本号，不应进入正式 Release 列表", 2, releases.size)
         assertEquals("0.19.0-alpha06", releases.first().versionName)
         assertEquals(
             "app-release.apk",
@@ -79,6 +79,17 @@ class AppUpdateTest {
 
         assertTrue(releases.isEmpty())
         assertNull(selectLatestAppRelease(releases, "0.19.0"))
+    }
+
+    @Test
+    fun ciChannelUsesV4ProxyAndCiLatestAsset() {
+        assertEquals(
+            "https://v4.gh-proxy.org/https://github.com/Gan332/app-wenku8-epub/releases/download/ci-latest/app-release.apk",
+            com.example.hyperreader.core.AppUpdateRepository.CI_APK_URL,
+        )
+        assertTrue(
+            com.example.hyperreader.core.AppUpdateRepository.CI_APK_URL.endsWith("/ci-latest/app-release.apk"),
+        )
     }
 
     @Test

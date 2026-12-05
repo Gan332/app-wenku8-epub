@@ -1,6 +1,7 @@
 package com.example.hyperreader.reader
 
-import com.example.hyperreader.core.Wenku8BookSource
+import com.example.hyperreader.core.BilinovelIds
+import com.example.hyperreader.core.BilinovelUrls
 import com.example.hyperreader.core.Wenku8Exception
 import com.example.hyperreader.core.Wenku8Urls
 import com.example.hyperreader.model.BookIndex
@@ -10,6 +11,7 @@ import com.example.hyperreader.model.ParsedChapter
 import com.github.michaelbull.result.getOrElse
 import io.nightfish.lightnovelreader.api.book.ChapterContent
 import io.nightfish.lightnovelreader.api.error.WebRequestError
+import io.nightfish.lightnovelreader.api.web.WebBookDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -35,7 +37,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * 缓存与内置源使用同一套 [OnlineChapterCache] 结构；传 `null` 时不做磁盘缓存。
  */
 class LnrOnlineReadingSource(
-    private val bookSource: Wenku8BookSource,
+    private val bookSource: WebBookDataSource,
     private val cache: OnlineChapterCache? = null,
     /** 目录快照：网络失败时用它打开离线阅读（「缓存全书」写入）。 */
     private val indexStore: OnlineIndexStore? = null,
@@ -59,12 +61,15 @@ class LnrOnlineReadingSource(
             }
             return@withContext error.toOnlineFailure()
         }
+        val bilinovel = BilinovelIds.isBilinovel(id)
+        val rawBookId = if (bilinovel) BilinovelIds.decode(id) ?: id else id
         val chapters = volumes.volumes.flatMap { volume ->
             volume.chapters.map { chapter ->
                 Chapter(
                     id = chapter.id,
                     title = chapter.title,
-                    url = "${Wenku8Urls.BASE}/novel/${Wenku8Urls.DEFAULT_NOVEL_CATEGORY}/$id/${chapter.id}.htm",
+                    url = if (bilinovel) BilinovelUrls.chapter(rawBookId, chapter.id)
+                    else "${Wenku8Urls.BASE}/novel/${Wenku8Urls.DEFAULT_NOVEL_CATEGORY}/$id/${chapter.id}.htm",
                     volume = volume.volumeTitle.ifBlank { OnlineReaderSource.DEFAULT_VOLUME },
                     order = 0,
                 )
@@ -75,7 +80,7 @@ class LnrOnlineReadingSource(
         }
         val index = BookIndex(
             title = title.trim().ifBlank { "未命名轻小说" },
-            url = Wenku8Urls.index(id),
+            url = if (bilinovel) BilinovelUrls.catalog(rawBookId) else Wenku8Urls.index(id),
             bookId = id,
             chapters = chapters,
         )

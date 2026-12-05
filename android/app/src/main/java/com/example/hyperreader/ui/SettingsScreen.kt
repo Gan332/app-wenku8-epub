@@ -43,10 +43,12 @@ import com.example.hyperreader.BuildConfig
 import com.example.hyperreader.MessageCard
 import com.example.hyperreader.settings.AppThemeMode
 import com.example.hyperreader.settings.AppThemeSettings
+import com.example.hyperreader.settings.BookSource
 import com.example.hyperreader.settings.DirectEntry
 import com.example.hyperreader.settings.OnlineSource
 import com.example.hyperreader.settings.ReaderBackground
 import com.example.hyperreader.settings.ReaderPageTurnMode
+import com.example.hyperreader.settings.UpdateChannel
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ColorPicker
@@ -927,6 +929,20 @@ private fun ReaderSection(state: StudioUiState, viewModel: StudioViewModel, onIm
                 }
             }
         },
+        { SectionTitle("书源") },
+        {
+            PreferencePanel {
+                BookSource.entries.forEach { source ->
+                    RadioButtonPreference(
+                        title = source.label,
+                        summary = source.summary,
+                        selected = state.bookSource == source,
+                        onClick = { viewModel.setBookSource(source) },
+                        insideMargin = PreferenceRowMargin,
+                    )
+                }
+            }
+        },
         { SectionTitle("在线阅读") },
         {
             val onlineSource by viewModel.onlineSource.collectAsStateWithLifecycle(initialValue = OnlineSource.LNR)
@@ -1121,6 +1137,18 @@ private fun AboutSection(state: StudioUiState, viewModel: StudioViewModel) {
         { SectionTitle("应用更新") },
         {
             StudioPanel("应用更新") {
+                UpdateChannel.entries.forEach { channel ->
+                    RadioButtonPreference(
+                        title = channel.label,
+                        summary = channel.summary,
+                        selected = state.updateChannel == channel,
+                        onClick = {
+                            viewModel.setUpdateChannel(channel)
+                            viewModel.checkAppUpdate(channel)
+                        },
+                        insideMargin = PreferenceRowMargin,
+                    )
+                }
                 Text(
                     "当前版本 v${BuildConfig.VERSION_NAME}",
                     fontWeight = FontWeight.Bold,
@@ -1177,7 +1205,7 @@ private fun AboutSection(state: StudioUiState, viewModel: StudioViewModel) {
                     else -> {
                         TextButton(
                             text = if (state.appUpdateChecking) "检查中…" else "检查应用更新",
-                            onClick = viewModel::checkAppUpdate,
+                            onClick = { viewModel.checkAppUpdate() },
                             enabled = !state.appUpdateChecking,
                             modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
                         )
@@ -1187,7 +1215,7 @@ private fun AboutSection(state: StudioUiState, viewModel: StudioViewModel) {
                     Text(message, fontSize = UiDimens.captionSmall, color = secondaryTextColor())
                 }
                 Text(
-                    "更新只从项目 GitHub Release 获取，APK 经 gh-proxy.org 前缀下载，下载后由系统安装器完成安装；不会携带 wenku8 会话。",
+                    "正式版从项目 GitHub Release 获取，CI 通道从 ci-latest 的 Actions 产物获取；APK 经 gh-proxy.org 前缀下载，下载后由系统安装器完成安装；不会携带 wenku8 会话。",
                     fontSize = UiDimens.captionSmall,
                     color = tertiaryTextColor(),
                 )

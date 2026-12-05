@@ -87,14 +87,27 @@ data class ExploreRowPage(
  * - [sections] 提供三个标签页的静态骨架（首页/分类的行在加载后替换）。
  */
 interface ExploreSectionSource {
+    /** 当前书源标识；探索页据此选择「官方标签 / 本地索引」等分支。 */
+    fun sourceId(): String = Wenku8BookSource.NAMESPACE
+
     fun sections(): List<ExploreSection>
     suspend fun loadRow(row: ExploreFeedRow): List<SearchBook>
+
+    /** 「全部」标签页的静态行定义（书源可覆盖）。 */
+    fun allRows(): List<ExploreFeedRow> =
+        sections().firstOrNull { it.id == ExploreFeed.TAB_ALL }?.rows.orEmpty()
 
     /** 首页推荐块；未登录/失败时由调用方回落到公开年榜。 */
     suspend fun homeRows(): List<ExploreFeedRow> = emptyList()
 
+    /** 首页失败时的兜底行（书源可覆盖）。 */
+    fun homeFallbackRows(): List<ExploreFeedRow> = ExploreFeed.homeFallbackRows()
+
     /** 分类页可用的标签名（官方在前、本地在后）；默认空。 */
     suspend fun tagNames(): List<String> = emptyList()
+
+    /** 分类页的行定义（书源可覆盖；默认按标签名生成 wenku8 标签行）。 */
+    suspend fun tagRows(): List<ExploreFeedRow> = ExploreFeed.tagRows(tagNames())
 
     /** 一页书卡。默认实现只取第一页，兼容旧的单页数据源。 */
     suspend fun loadRowPage(row: ExploreFeedRow, page: Int = 1): ExploreRowPage =

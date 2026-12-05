@@ -2,11 +2,18 @@ package com.example.hyperreader.ui
 
 import android.app.Application
 import android.content.Context
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.hyperreader.Wenku8Application
 import com.example.hyperreader.core.CatalogEntry
 import com.example.hyperreader.core.AppUpdateInstaller
+import com.example.hyperreader.core.BilinovelBookSource
+import com.example.hyperreader.core.BilinovelCaptcha
+import com.example.hyperreader.core.BilinovelCaptchaRequired
+import com.example.hyperreader.core.BilinovelIds
 import com.example.hyperreader.core.BookshelfUpdateChecker
 import com.example.hyperreader.core.UpdateCheckOutcome
 import com.example.hyperreader.core.CatalogSearchField
@@ -47,6 +54,8 @@ import kotlinx.coroutines.flow.update
 import com.example.hyperreader.BuildConfig
 import com.example.hyperreader.settings.ConfigTransfer
 import com.example.hyperreader.settings.BackupTransfer
+import com.example.hyperreader.settings.BookSource
+import com.example.hyperreader.settings.UpdateChannel
 import com.example.hyperreader.ui.ConfigTransferFile
 import com.example.hyperreader.ui.ConfigUiState
 import kotlinx.coroutines.launch
@@ -240,6 +249,15 @@ data class StudioUiState(
     val searchHasNextPage: Boolean = false,
     val searchLoadingMore: Boolean = false,
     val searchMessage: String? = null,
+    /** 当前应用书源（探索 / 搜索 / 阅读）；设置页可切换。 */
+    val bookSource: BookSource = BookSource.WENKU8,
+    /** 应用更新通道；设置页可切换。 */
+    val updateChannel: UpdateChannel = UpdateChannel.RELEASE,
+    /** 哔哩轻小说搜索图片验证；非空时搜索页显示验证码输入。 */
+    val searchCaptcha: BilinovelCaptcha? = null,
+    val searchCaptchaImage: ImageBitmap? = null,
+    val searchCaptchaCode: String = "",
+    val searchCaptchaBusy: Boolean = false,
     val loggedIn: Boolean = false,
     val bookshelf: List<BookshelfEntry> = emptyList(),
     /**
@@ -345,7 +363,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * 探索页的分区/行取数入口：与 LNR 探索提供者是同一实现、同一无会话客户端。
      * 不直接用 `jobManager.httpClient()`，避免把用户会话 Cookie 发到公开榜。
      */
-    private val exploreSectionSource: ExploreSectionSource = app.bookSource.exploreSectionSource
+    private fun exploreSource(): ExploreSectionSource =
+        if (state.value.bookSource == com.example.hyperreader.settings.BookSource.BILINOVEL) {
+            app.bilinovelExploreSource
+        } else {
+            app.bookSource.exploreSectionSource
+        }
     private val catalogRepository = app.catalogRepository
     /** 探索详情专用：只走公开 API，不经过解析管线。 */
     private val exploreDetailRepository = app.exploreDetailRepository
@@ -410,6 +433,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     /** 在线阅读数据源：内置解析或 LNR 书源；下次打开阅读器时生效。 */
     val onlineSource: kotlinx.coroutines.flow.Flow<com.example.hyperreader.settings.OnlineSource> =
         settingsRepository.onlineSource
+
+    fun setBookSource(source: BookSource) {
+        viewModelScope.launch { settingsRepository.setBookSource(source) }
+    }
+
+    fun setUpdateChannel(channel: UpdateChannel) {
+        viewModelScope.launch { settingsRepository.setUpdateChannel(channel) }
+    }
 
     fun setOnlineSource(source: com.example.hyperreader.settings.OnlineSource) {
         viewModelScope.launch { catching { settingsRepository.setOnlineSource(source) } }
@@ -526,6 +557,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (app.sessionStore.hasSession()) loadOfficialTags()
         viewModelScope.launch {
             settingsRepository.searchHistory.collect { history -> mutable.update { it.copy(searchHistory = history) } }
+        }
+        viewModelScope.launch {
+            settingsRepository.bookSource.collect { source ->
+                val changed = state.value.bookSource != source
+                val sections = (if (source == BookSource.BILINOVEL) app.bilinovelExploreSource
+                else app.bookSource.exploreSectionSource).sections()
+                if (changed) searchRequestId += 1
+                mutable.update {
+                    it.copy(
+                        bookSource = source,
+                        exploreSections = if (changed) ExploreState.initialSections(sections) else it.exploreSections,
+                        selectedExploreTabId = if (changed) ExploreFeed.TAB_HOME else it.selectedExploreTabId,
+                        searchCaptcha = if (changed) null else it.searchCaptcha,
+                        searchCaptchaImage = if (changed) null else it.searchCaptchaImage,
+                        searchCaptchaCode = if (changed) "" else it.searchCaptchaCode,
+                        searchBusy = if (changed) false else it.searchBusy,
+                        searchResults = if (changed) emptyList() else it.searchResults,
+                        searchPage = if (changed) 0 else it.searchPage,
+                        searchHasNextPage = if (changed) false else it.searchHasNextPage,
+                        searchMessage = if (changed) null else it.searchMessage,
+                    )
+                }
+                if (changed && state.value.tab == StudioTab.EXPLORE) loadExplore()
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.updateChannel.collect { channel -> mutable.update { it.copy(updateChannel = channel) } }
         }
         viewModelScope.launch {
             bookshelfRepository.entries.collect { entries ->
@@ -660,8 +718,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val fetched = exploreCardCache.snapshot().toMutableMap()
         // 主页走无会话公开链路；未登录或被 Cloudflare/登录墙拦截时用公开年度榜兜底，
         // 不弹登录墙、不把首页错误显示成整页不可用。
-        val homeRows = catching { exploreSectionSource.homeRows() }.getOrNull().orEmpty()
-        val rows = homeRows.ifEmpty { ExploreFeed.homeFallbackRows() }
+        val source = exploreSource()
+        val homeRows = catching { source.homeRows() }.getOrNull().orEmpty()
+        val rows = homeRows.ifEmpty { source.homeFallbackRows() }
         mutable.update { ExploreState.rowsReplaced(it, ExploreFeed.TAB_HOME, rows, requestId) }
         if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
         val rowStates = state.value.exploreSections
@@ -673,7 +732,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun loadAllTab(requestId: Long) {
         val loggedIn = app.sessionStore.hasSession()
         // 登录墙行未登录时直接隐藏；行集合变化时替换定义（保留同 ID 行已有卡片）。
-        val expected = ExploreFeed.allRows().filter { loggedIn || !it.requiresSession }
+        // 哔哩轻小说全部行都是公开页，不依赖会话。
+        val expected = exploreSource().allRows().filter { loggedIn || !it.requiresSession }
         val currentSection = state.value.exploreSections.firstOrNull { it.section.id == ExploreFeed.TAB_ALL }
         if (currentSection?.rows?.map { it.row.id } != expected.map { it.id }) {
             mutable.update { ExploreState.rowsReplaced(it, ExploreFeed.TAB_ALL, expected, requestId) }
@@ -688,7 +748,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun loadTagsTab(requestId: Long) {
         // 分类页先保证官方标签已拉过（登录后）；失败不阻断本地标签行。
-        if (app.sessionStore.hasSession() && officialTags.isEmpty()) {
+        // 哔哩轻小说的标签来自公开的 /wenku/ 筛选器，不参与 wenku8 的官方标签流程。
+        if (exploreSource().sourceId() != BilinovelBookSource.NAMESPACE && app.sessionStore.hasSession() && officialTags.isEmpty()) {
             val request = ++officialTagsRequestId
             val fetchedTags = catching { exploreRepository.officialTags() }.getOrNull().orEmpty()
             if (fetchedTags.isNotEmpty() && request == officialTagsRequestId) {
@@ -702,7 +763,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             // 不能因为 officialTags 非空就跳过合并，否则重新登录后只剩本地标签。
             mutable.update { it.copy(exploreTags = mergedTags(catalogRepository.tagList())) }
         }
-        val rows = ExploreFeed.tagRows(state.value.exploreTags)
+        val source = exploreSource()
+        val rows = if (source.sourceId() == BilinovelBookSource.NAMESPACE) {
+            source.tagRows()
+        } else {
+            ExploreFeed.tagRows(state.value.exploreTags)
+        }
         mutable.update { ExploreState.rowsReplaced(it, ExploreFeed.TAB_TAGS, rows, requestId) }
         if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
         if (rows.isEmpty()) {
@@ -732,7 +798,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         var rowFailures = 0
         for (row in rows) {
             if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) break
-            val result = catching { exploreSectionSource.loadRowPage(row.row, page = 1) }
+            val result = catching { exploreSource().loadRowPage(row.row, page = 1) }
             val page = result.getOrNull()
             if (page == null) {
                 rowFailures += 1
@@ -779,6 +845,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * [EXPLORE_PUBLIC_FAILURE_STREAK] 也做成全局的，避免一条被 Cloudflare
      * 拦截的链路把 20 次请求全部撞完。
      */
+    /** 探索卡片补全：哔哩轻小说用详情接口，wenku8 用公开 articleinfo。 */
+    private suspend fun loadExploreCard(id: String): SearchBook? {
+        if (!BilinovelIds.isBilinovel(id)) return exploreRepository.loadPublicBook(id)
+        val detail = app.bilinovelDetailRepository.load(id)
+        val book = detail.book
+        return SearchBook(
+            id = id,
+            title = book.title,
+            author = book.author,
+            category = book.category,
+            status = book.status,
+            updatedAt = book.updatedAt,
+            wordCount = book.wordCount,
+            coverUrl = book.coverUrl,
+            latestChapter = book.latestChapter,
+            sourceUrl = book.sourceUrl,
+        )
+    }
+
     private suspend fun finishTab(
         tabId: String,
         requestId: Long,
@@ -827,7 +912,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         for ((index, id) in missing.withIndex()) {
             // 刷新/登录态变化后立即停止抓取剩余条目，别让旧一轮继续占用全局限流。
             if (!ExploreState.isCurrent(requestId, state.value.exploreRequestId)) return
-            val info = catching { exploreRepository.loadPublicBook(id) }
+            val info = catching { loadExploreCard(id) }
             info.getOrNull()?.let { book ->
                 fetched[book.id] = book
                 // 立即写回跨轮缓存；不能等整轮结束，否则用户中途刷新会把已花掉的请求丢掉。
@@ -910,7 +995,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val requestId = expanded.requestId
         mutable.update { ExploreState.expandedLoading(it, requestId) }
         viewModelScope.launch {
-            val result = catching { exploreSectionSource.loadRowPage(expanded.row, page) }
+            val result = catching { exploreSource().loadRowPage(expanded.row, page) }
             if (state.value.exploreExpanded?.requestId != requestId) return@launch
             result.onSuccess { data ->
                 mutable.update {
@@ -1264,7 +1349,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      *
      * 与书架章节更新完全分开：不经过 [Wenku8HttpClient]，也不受书架设置影响。
      */
-    fun checkAppUpdate() {
+    fun checkAppUpdate(channel: UpdateChannel? = null) {
         val current = state.value
         if (current.appUpdateChecking || current.appUpdateDownloading) return
         if (current.offlineMode) {
@@ -1281,7 +1366,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         viewModelScope.launch {
-            catching { app.appUpdateRepository.check(BuildConfig.VERSION_NAME) }
+            catching { app.appUpdateRepository.check(BuildConfig.VERSION_NAME, channel ?: current.updateChannel) }
                 .onSuccess { release ->
                     mutable.update {
                         it.copy(
@@ -1394,6 +1479,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * 先按书名占位、再逐本补全封面与字数，因此大字作者也不会长时间空白。
      */
     fun expandAuthor(bookId: String) {
+        if (BilinovelIds.isBilinovel(bookId)) {
+            mutable.update {
+                it.copy(
+                    authorWorksOpen = true,
+                    authorWorksAnchorId = bookId,
+                    authorWorksName = state.value.exploreDetail?.book?.author.orEmpty(),
+                    authorWorksBooks = emptyList(),
+                    authorWorksLoading = false,
+                    authorWorksMessage = "哔哩轻小说暂不支持按作者聚合。",
+                )
+            }
+            return
+        }
         val id = bookId.filter(Char::isDigit)
         if (id.isBlank()) return
         // 手头已有的作者名先填进顶栏，避免第一请求回来前标题是空的
@@ -1512,7 +1610,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addSearchToShelf(book: SearchBook) {
         viewModelScope.launch {
-            bookshelfRepository.add(BookshelfEntry(id = "wenku8:${book.id}", bookId = book.id, title = book.title, author = book.author, sourceUrl = book.sourceUrl, coverUrl = book.coverUrl, wordCount = book.wordCount))
+            val bilinovel = BilinovelIds.isBilinovel(book.id)
+            bookshelfRepository.add(
+                BookshelfEntry(
+                    id = if (bilinovel) "bilinovel:${book.id}" else "wenku8:${book.id}",
+                    bookId = book.id,
+                    title = book.title,
+                    author = book.author,
+                    source = if (bilinovel) BookshelfSource.BILINOVEL else BookshelfSource.WENKU8,
+                    sourceUrl = book.sourceUrl,
+                    coverUrl = book.coverUrl,
+                    wordCount = book.wordCount,
+                )
+            )
             mutable.update { it.copy(message = "已加入书架") }
         }
     }
@@ -1647,6 +1757,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * 失败时停在 [ExportStep.RESOLVING] 并给出可重试的错误文案。
      */
     fun startExportFromShelf(entry: BookshelfEntry) {
+        if (entry.source == BookshelfSource.BILINOVEL || BilinovelIds.isBilinovel(entry.bookId)) {
+            mutable.update { it.copy(message = "哔哩轻小说暂不支持导出 EPUB。") }
+            return
+        }
         mutable.update { ExportWizard.begin(it, entry.sourceUrl) }
         resolveForExport()
     }
@@ -1660,7 +1774,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun startBatchExport(entries: List<BookshelfEntry>) {
         if (state.value.batchExportBusy) return
         val remote = entries
-            .filter { it.isRemoteSource && it.sourceUrl.isNotBlank() }
+            .filter { it.isRemoteSource && it.source != BookshelfSource.BILINOVEL && it.sourceUrl.isNotBlank() }
             .distinctBy { it.id }
         if (remote.isEmpty()) {
             mutable.update { it.copy(message = "所选书籍里没有可导出的 Wenku8 书。") }
@@ -1853,10 +1967,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun clearSearchHistory() { viewModelScope.launch { settingsRepository.clearSearchHistory() } }
+
+    private suspend fun searchPage(
+        keyword: String,
+        field: SearchField,
+        page: Int,
+        source: BookSource,
+    ): Wenku8Parser.SearchPageData =
+        if (source == BookSource.BILINOVEL) {
+            val list = app.bilinovelSearchProvider.search(keyword, field, page)
+            Wenku8Parser.SearchPageData(list.books, list.page, list.page, list.hasNext)
+        } else {
+            searchProvider.search(keyword, field, page)
+        }
+
     fun searchBooks() {
         val current = state.value
         if (current.searchQuery.isBlank()) return
         val requestId = ++searchRequestId
+        val source = current.bookSource
         mutable.update {
             it.copy(
                 searchBusy = true,
@@ -1864,29 +1993,119 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 searchHasNextPage = false,
                 searchPage = 0,
                 searchMessage = null,
+                searchCaptcha = null,
+                searchCaptchaImage = null,
+                searchCaptchaCode = "",
             )
         }
         viewModelScope.launch {
-            catching { searchProvider.search(current.searchQuery, current.searchField, 1) }
+            catching { searchPage(current.searchQuery, current.searchField, 1, source) }
                 .onSuccess { page ->
                     if (SearchPager.isCurrent(requestId, searchRequestId)) {
-                        mutable.update { SearchPager.firstPage(it, page, app.sessionStore.hasSession()) }
+                        mutable.update {
+                            SearchPager.firstPage(it, page, app.sessionStore.hasSession())
+                        }
                         settingsRepository.recordSearch(current.searchQuery)
                     }
                 }
                 .onFailure { error ->
                     if (SearchPager.isCurrent(requestId, searchRequestId)) {
-                        mutable.update { state ->
-                            state.copy(
-                                searchBusy = false,
-                                searchLoadingMore = false,
-                                searchMessage = error.message ?: "搜索失败。",
-                                loggedIn = app.sessionStore.hasSession(),
-                            )
+                        if (error is BilinovelCaptchaRequired) {
+                            showSearchCaptcha(error.captcha)
+                        } else {
+                            mutable.update { state ->
+                                state.copy(
+                                    searchBusy = false,
+                                    searchLoadingMore = false,
+                                    searchMessage = error.message ?: "搜索失败。",
+                                    loggedIn = app.sessionStore.hasSession(),
+                                )
+                            }
+                            if ((error as? Wenku8Exception)?.code == "AUTH_REQUIRED") refreshSession()
                         }
-                        if ((error as? Wenku8Exception)?.code == "AUTH_REQUIRED") refreshSession()
                     }
                 }
+        }
+    }
+
+    private fun showSearchCaptcha(captcha: BilinovelCaptcha) {
+        mutable.update {
+            it.copy(
+                searchBusy = false,
+                searchLoadingMore = false,
+                searchCaptcha = captcha,
+                searchCaptchaImage = null,
+                searchCaptchaCode = "",
+                searchCaptchaBusy = true,
+                searchMessage = "请输入图片中的验证码，通过后 30 分钟内搜索免验证。",
+            )
+        }
+        loadSearchCaptchaImage(captcha)
+    }
+
+    private fun loadSearchCaptchaImage(captcha: BilinovelCaptcha) {
+        viewModelScope.launch {
+            val image = catching { app.bilinovelSearchProvider.captchaImage(captcha) }
+                .getOrNull()
+                ?.let { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+            mutable.update {
+                if (it.searchCaptcha?.challenge != captcha.challenge) it
+                else it.copy(searchCaptchaImage = image, searchCaptchaBusy = false)
+            }
+        }
+    }
+
+    fun setSearchCaptchaCode(value: String) = mutable.update {
+        it.copy(searchCaptchaCode = value.filter(Char::isLetterOrDigit).take(4))
+    }
+
+    fun refreshSearchCaptcha() {
+        val captcha = state.value.searchCaptcha ?: return
+        showSearchCaptcha(captcha)
+    }
+
+    fun submitSearchCaptcha() {
+        val current = state.value
+        val captcha = current.searchCaptcha ?: return
+        if (current.searchCaptchaBusy) return
+        if (current.searchCaptchaCode.length != 4) {
+            mutable.update { it.copy(searchMessage = "验证码为 4 位字母或数字。") }
+            return
+        }
+        val requestId = ++searchRequestId
+        mutable.update { it.copy(searchCaptchaBusy = true, searchMessage = null) }
+        viewModelScope.launch {
+            catching {
+                app.bilinovelSearchProvider.verify(captcha, current.searchCaptchaCode)
+            }.onSuccess { list ->
+                if (SearchPager.isCurrent(requestId, searchRequestId)) {
+                    val page = Wenku8Parser.SearchPageData(list.books, list.page, list.page, list.hasNext)
+                    mutable.update {
+                        SearchPager.firstPage(it, page, app.sessionStore.hasSession()).copy(
+                            searchCaptcha = null,
+                            searchCaptchaImage = null,
+                            searchCaptchaCode = "",
+                            searchCaptchaBusy = false,
+                            searchMessage = null,
+                        )
+                    }
+                    settingsRepository.recordSearch(current.searchQuery)
+                }
+            }.onFailure { error ->
+                if (SearchPager.isCurrent(requestId, searchRequestId)) {
+                    if (error is BilinovelCaptchaRequired) {
+                        showSearchCaptcha(error.captcha)
+                        mutable.update { it.copy(searchMessage = "验证码不正确，请重试。") }
+                    } else {
+                        mutable.update {
+                            it.copy(
+                                searchCaptchaBusy = false,
+                                searchMessage = error.message ?: "验证失败。",
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1895,24 +2114,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (current.searchQuery.isBlank() || current.searchBusy || current.searchLoadingMore || !current.searchHasNextPage) return
         val requestId = ++searchRequestId
         val nextPage = current.searchPage + 1
+        val source = current.bookSource
         mutable.update { it.copy(searchLoadingMore = true, searchMessage = null) }
         viewModelScope.launch {
-            catching { searchProvider.search(current.searchQuery, current.searchField, nextPage) }
+            catching { searchPage(current.searchQuery, current.searchField, nextPage, source) }
                 .onSuccess { page ->
                     if (SearchPager.isCurrent(requestId, searchRequestId)) {
-                        mutable.update { SearchPager.morePage(it, page, app.sessionStore.hasSession()) }
+                        mutable.update {
+                            SearchPager.morePage(it, page, app.sessionStore.hasSession())
+                        }
                     }
                 }
                 .onFailure { error ->
                     if (SearchPager.isCurrent(requestId, searchRequestId)) {
-                        mutable.update { state ->
-                            state.copy(
-                                searchLoadingMore = false,
-                                searchMessage = error.message ?: "加载更多失败。",
-                                loggedIn = app.sessionStore.hasSession(),
-                            )
+                        if (error is BilinovelCaptchaRequired) {
+                            showSearchCaptcha(error.captcha)
+                        } else {
+                            mutable.update { state ->
+                                state.copy(
+                                    searchLoadingMore = false,
+                                    searchMessage = error.message ?: "加载更多失败。",
+                                    loggedIn = app.sessionStore.hasSession(),
+                                )
+                            }
+                            if ((error as? Wenku8Exception)?.code == "AUTH_REQUIRED") refreshSession()
                         }
-                        if ((error as? Wenku8Exception)?.code == "AUTH_REQUIRED") refreshSession()
                     }
                 }
         }
@@ -1954,7 +2180,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         // 用户已经关掉详情或打开别的书：不发起请求，也不留下 loading 态。
         if (requestId == 0L) return
         viewModelScope.launch {
-            val result = catching { exploreDetailRepository.load(bookId, seed) }
+            val result = catching {
+                if (BilinovelIds.isBilinovel(bookId)) app.bilinovelDetailRepository.load(bookId, seed)
+                else exploreDetailRepository.load(bookId, seed)
+            }
             // 等待网络期间用户可能已关闭详情、打开别的书或点了重试；
             // 只让「当前这本书的最新一次请求」写状态。
             result.onSuccess { detail ->
@@ -1971,7 +2200,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun retryExploreDetail() {
         val id = state.value.exploreDetailId ?: return
         viewModelScope.launch {
-            exploreDetailRepository.invalidate(id)
+            if (BilinovelIds.isBilinovel(id)) app.bilinovelDetailRepository.invalidate(id)
+            else exploreDetailRepository.invalidate(id)
             loadExploreDetail(id, state.value.exploreDetailSeed)
         }
     }
@@ -1985,13 +2215,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val detail = state.value.exploreDetail ?: return
         val book = detail.book
         viewModelScope.launch {
+            val bookId = book.id.orEmpty()
+            val bilinovel = BilinovelIds.isBilinovel(bookId)
             bookshelfRepository.add(
                 BookshelfEntry(
-                    id = "wenku8:${book.id}",
-                    bookId = book.id.orEmpty(),
+                    id = if (bilinovel) "bilinovel:$bookId" else "wenku8:$bookId",
+                    bookId = bookId,
                     title = book.title,
                     author = book.author,
-                    source = BookshelfSource.WENKU8,
+                    source = if (bilinovel) BookshelfSource.BILINOVEL else BookshelfSource.WENKU8,
                     sourceUrl = book.sourceUrl,
                     coverUrl = book.coverUrl,
                     chapterCount = detail.chapterCount,
@@ -2093,6 +2325,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val book = detail?.book
         if (book == null) {
             mutable.update { it.copy(exploreDetailError = "书籍信息尚未加载完成，暂时无法导出。") }
+            return
+        }
+        if (BilinovelIds.isBilinovel(book.id.orEmpty())) {
+            mutable.update { it.copy(exploreDetailError = "哔哩轻小说暂不支持导出 EPUB。") }
             return
         }
         if (detail.chapters.isEmpty()) {

@@ -3,7 +3,7 @@ package com.example.hyperreader.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class BookshelfSource { WENKU8, LOCAL_EPUB }
+enum class BookshelfSource { WENKU8, BILINOVEL, LOCAL_EPUB }
 
 @Serializable
 data class BookshelfEntry(

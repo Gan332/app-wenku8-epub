@@ -109,7 +109,8 @@ android/app/src/main/java/io/nightfish/lightnovelreader/api/   ← LNR 书源抽
 
 ### 4.2 安全与源站边界
 
-- 只允许 wenku8.net / wenku8.cc / wenku8.com
+- 只允许 wenku8.net / wenku8.cc / wenku8.com，以及独立书源哔哩轻小说的
+  `linovelib.com` / `bilinovel.net` / `bilinovel.com`（含子域，见 §4.14）
 - **图片专用白名单**（0.19.0）：图片下载额外放行站点自有图床 `img.wenku8.com` / `pic.wenku8.com` /
   `pic.777743.xyz`（`Wenku8Url.isAllowedImageHost` / `assertAllowedImage`）。它**只作用于图片请求**，
   页面、接口、会话链路一律仍只用上面三个域（`assertAllowed` 不变）
@@ -546,6 +547,46 @@ inset 为 0，挖孔仍会压字）。
 
 不得内置或推荐任何第三方中继端点（包括上游作者的）：它是可选路径，不是默认路径。
 
+### 4.14 哔哩轻小说书源（0.19.0 起）
+
+第二个正式书源（站点名「哔哩轻小说」，`linovelib.com` / `bilinovel.net`）。它**不是**
+wenku8 镜像，不参与入口轮换，也不携带 wenku8 会话 Cookie。
+
+- **取数入口**：`w.linovelib.com`（`www.bilinovel.com` 在部分网络不可达）。详情
+  `/novel/{id}.html`、目录 `/novel/{id}/catalog`、章节 `/novel/{id}/{chapterId}.html`
+  （分页 `_2.html`，由 `url_next` 判定同章续页）；全部公开，无登录墙。
+- **双轨装配**：`BilinovelBookSource` 实现 LNR `WebBookDataSource`，
+  `BilinovelExploreSource` 实现本工程 `ExploreSectionSource`，`BilinovelSearchProvider`
+  实现 `SearchProvider`；三者都在 `Wenku8Application` 里装配，共用 `bilinovelHttp`。
+- **id 编码**：原始数字 id 加 `BilinovelIds.OFFSET = 2_000_000_000L`，避免与 wenku8
+  书 id 撞车。`BilinovelIds.isBilinovel` 是阅读器、更新检查、缓存与书架来源判断的
+  唯一依据；`BookshelfEntry.source` 同步记 `BILINOVEL`。
+- **搜索验证码**：`/search.html` 首次访问返回图片验证（`search_challenge`），
+  用户手动输入 4 位验证码后由 `BilinovelSearchProvider.verify` POST 提交；
+  **禁止任何自动识别/绕过**。通过后站点给 30 分钟免验证窗口，Cookie 由
+  `AndroidCookieJar` 桥接 `CookieManager`。
+- **正文**：静态 HTML 解析（`#acontent`），不做浏览器自动化；正文按 `url_next`
+  逐页聚合（上限 30 页），防御性检查 Cloudflare 挑战。linovelib 正文是明文 `<p>`，
+  不需要 novelpackager 的字体解密映射；仍保留「加载失败」占位符清理。
+- **探索**：首页取 `/top.html` 六个推荐块，全部取 `/top/{kind}/{page}.html` 六类榜单，
+  分类取 `/wenku/` 的 `jsTag` 标签；全部匿名公开页，不依赖会话。
+- **不支持的路径**：导出（`ExportJobManager` 仍只解析 wenku8 URL）、按作者聚合、
+  第三方中继（中继白名单只含 wenku8 公开端点）。这些入口会给出明确提示，
+  不静默失败。
+- **书源切换**：设置 → 阅读 → 书源（`BookSource.WENKU8 / BILINOVEL`）。切换会重建
+  探索页骨架并重新取数；搜索页验证码状态同时清空。
+
+### 4.15 应用更新通道（0.19.0 起）
+
+设置 → 关于 → 应用更新可在**正式版**与 **CI 构建**之间切换（`UpdateChannel`）：
+
+- 正式版：GitHub Releases API，选严格高于当前版本的 Release，APK 走 `gh-proxy.org`。
+- CI：读取 `releases/tags/ci-latest`，固定下载
+  `https://v4.gh-proxy.org/https://github.com/Gan332/app-wenku8-epub/releases/download/ci-latest/app-release.apk`；
+  同版本也允许下载（CI 只是同一版本的后续提交），但安装包仍校验包名与版本不低。
+- 更新链路不使用 `Wenku8HttpClient`，不携带任何书源会话；下载 URL 只接受
+  `gh-proxy.org` / `v4.gh-proxy.org` 前缀且内嵌地址必须是本仓库的 Release 下载路径。
+
 ## 5. 构建与验证
 
 ### 5.1 Web 版（Node，改动 `src/` / `public/` / `server.js` 时）
@@ -605,6 +646,7 @@ npm start         # 或 npm run dev（--watch），http://127.0.0.1:3210
 - 搜索结果与登录页识别
 - 探索 URL 和阅读统计序列化
 - EPUB mimetype、OPF 与阅读器回读
+- 哔哩轻小说详情/目录/正文解析与 id 编码（`BilinovelParserTest`）
 - 书架标签规范化、筛选与批量添加（`ShelfTagsTest`）
 - 阅读会话保留上限、旧 JSON 兼容与序列化往返（`ReadingSessionTest`）
 

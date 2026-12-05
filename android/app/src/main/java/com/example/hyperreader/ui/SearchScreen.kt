@@ -1,6 +1,7 @@
 package com.example.hyperreader.ui
 
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -32,12 +33,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.hyperreader.MessageCard
 import com.example.hyperreader.model.SearchBook
 import com.example.hyperreader.model.SearchField
+import com.example.hyperreader.settings.BookSource
 import com.example.hyperreader.ui.cover.CoverImage
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
@@ -74,7 +77,7 @@ fun SearchScreen(
             fontSize = UiDimens.caption,
             color = secondaryTextColor(),
         )
-        if (!state.loggedIn) {
+        if (state.bookSource == BookSource.WENKU8 && !state.loggedIn) {
             Card(
                 Modifier.fillMaxWidth(),
                 cornerRadius = UiDimens.panelCorner,
@@ -174,6 +177,9 @@ fun SearchScreen(
                 }
             },
         )
+        if (state.bookSource == BookSource.BILINOVEL && state.searchCaptcha != null) {
+            SearchCaptchaCard(state, viewModel)
+        }
         state.searchMessage?.let { MessageCard(it) }
         if (state.searchResults.isEmpty() && state.searchBusy) {
             // 原先这里只有一个无提示的孤立转圈，全项目唯一没有说明文字的加载态
@@ -337,6 +343,83 @@ internal fun SearchResultCard(result: SearchBook, onOpen: (SearchBook) -> Unit, 
                     )
                 }
             }
+        }
+    }
+}
+
+/** 哔哩轻小说的搜索图片验证：不做自动识别，交给用户手动输入。 */
+@Composable
+private fun SearchCaptchaCard(state: StudioUiState, viewModel: StudioViewModel) {
+    val captcha = state.searchCaptcha ?: return
+    Card(
+        Modifier.fillMaxWidth(),
+        cornerRadius = UiDimens.panelCorner,
+        insideMargin = PaddingValues(UiDimens.spaceM),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
+            Text("搜索验证", fontSize = UiDimens.section, fontWeight = FontWeight.Bold)
+            Text(
+                "请输入图片中的 4 位验证码，通过后 30 分钟内搜索免验证。",
+                fontSize = UiDimens.caption,
+                color = secondaryTextColor(),
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .width(UiDimens.touchMin * 3)
+                        .height(UiDimens.rowMin)
+                        .clip(RoundedCornerShape(UiDimens.panelCorner))
+                        .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val image = state.searchCaptchaImage
+                    if (image != null) {
+                        Image(
+                            bitmap = image,
+                            contentDescription = "搜索验证码",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
+                        )
+                    } else if (state.searchCaptchaBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(UiDimens.touchMin))
+                    } else {
+                        Text("验证码加载失败", fontSize = UiDimens.captionSmall)
+                    }
+                }
+                TextButton(text = "刷新", onClick = viewModel::refreshSearchCaptcha)
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextField(
+                    value = state.searchCaptchaCode,
+                    onValueChange = viewModel::setSearchCaptchaCode,
+                    label = "验证码",
+                    useLabelAsPlaceholder = true,
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = viewModel::submitSearchCaptcha,
+                    enabled = !state.searchCaptchaBusy && state.searchCaptchaCode.length == 4,
+                    modifier = Modifier.heightIn(min = UiDimens.touchMin),
+                ) {
+                    Text(if (state.searchCaptchaBusy) "验证中…" else "验证并搜索")
+                }
+            }
+            Text(
+                captcha.keyword,
+                fontSize = UiDimens.captionSmall,
+                color = secondaryTextColor(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

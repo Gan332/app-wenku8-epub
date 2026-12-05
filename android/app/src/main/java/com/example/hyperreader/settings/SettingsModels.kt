@@ -129,6 +129,36 @@ enum class DirectEntry(val label: String, val base: String) {
 }
 
 /**
+ * 应用书源（探索 / 搜索 / 书架阅读）。
+ *
+ * 两个源都实现 LNR `WebBookDataSource`，但站点、URL 与登录要求不同：
+ * - [WENKU8]：登录墙内的 wenku8，匿名只能看公开页；
+ * - [BILINOVEL]：哔哩轻小说，详情/目录/正文/榜单公开，搜索需图片验证码。
+ */
+@Serializable
+enum class BookSource(val label: String, val summary: String) {
+    WENKU8("轻小说文库", "wenku8：探索公开页 + 登录后搜索/榜单"),
+    BILINOVEL("哔哩轻小说", "bilinovel：无需登录，搜索需图片验证码"),
+    ;
+
+    companion object {
+        fun fromName(raw: String?): BookSource = entries.firstOrNull { it.name == raw } ?: WENKU8
+    }
+}
+
+/** 应用更新通道：正式 Release 或 GitHub Actions 的最新 CI 构建。 */
+@Serializable
+enum class UpdateChannel(val label: String, val summary: String) {
+    RELEASE("正式版", "从 GitHub Releases 读取最新版本"),
+    CI("CI 构建", "从 ci-latest 下载最新 Actions 产物（可能不稳定）"),
+    ;
+
+    companion object {
+        fun fromName(raw: String?): UpdateChannel = entries.firstOrNull { it.name == raw } ?: RELEASE
+    }
+}
+
+/**
  * 在线阅读数据源（设置 → 阅读器设置）。
  *
  * - [BUILTIN]：本工程的目录/正文解析链路（[com.example.hyperreader.reader.OnlineReaderSource]）
