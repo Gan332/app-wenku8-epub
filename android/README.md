@@ -1,6 +1,6 @@
 # Android 源码
 
-这是纯 Kotlin Android 宿主工程，使用 Jetpack Compose 和官方 MiuiX `v0.9.4`，不再依赖 Capacitor、WebView 或 Node.js。
+这是纯 Kotlin Android 宿主工程，使用 Jetpack Compose 和官方 MiuiX `v0.9.5-rc04`，不需要 Node.js 服务；WebView 仅用于 wenku8 登录与 Cloudflare 验证。
 
 主要模块：
 
@@ -70,7 +70,7 @@ cd android
 .\\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-GitHub Actions 会自动安装 SDK、Gradle 9.8.1，并上传 debug APK。推送 `v*` 标签时，APK 会自动附加到 GitHub Release。
+GitHub Actions 会自动安装 SDK、Gradle 9.9.2，并上传 debug APK。推送 `v*` 标签时，APK 会自动附加到 GitHub Release。
 
 ## 日常安装（固定下载入口）
 

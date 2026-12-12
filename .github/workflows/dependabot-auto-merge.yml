@@ -5,8 +5,7 @@ name: Dependabot auto-merge
 #
 # 自动合并的门槛（缺一不可）：
 #   1. dependency-review 通过（高危漏洞依赖会被拦下）；
-#   2. 对应生态的 CI 通过：npm → Web verify，github_actions → actionlint，
-#      gradle/cargo → Android APK；
+#   2. 对应生态的 CI 通过：github_actions → actionlint，gradle/cargo → Android APK；
 #   3. 不是 major 更新，且 PR 没有 do-not-merge 标签。
 on:
   pull_request_target:
@@ -45,7 +44,6 @@ jobs:
           gh label create dependencies --repo "$REPO" --color "0366d6" --description "Dependency updates" --force
           gh label create ci --repo "$REPO" --color "0e8a16" --description "GitHub Actions / CI" --force
           gh label create android --repo "$REPO" --color "3ddc84" --description "Android app" --force
-          gh label create javascript --repo "$REPO" --color "f1e05a" --description "Node.js / web" --force
           gh label create rust --repo "$REPO" --color "dea584" --description "Rust core" --force
           gh label create major-update --repo "$REPO" --color "d93f0b" --description "Major version bump; review before merge" --force
           gh label create security --repo "$REPO" --color "ee0701" --description "Security update" --force
@@ -62,7 +60,6 @@ jobs:
           case "$ECOSYSTEM" in
             github_actions) gh pr edit "$PR_URL" --add-label "ci" ;;
             gradle) gh pr edit "$PR_URL" --add-label "android" ;;
-            npm|npm_and_yarn) gh pr edit "$PR_URL" --add-label "javascript" ;;
             cargo) gh pr edit "$PR_URL" --add-label "rust" ;;
           esac
           if [ "$UPDATE_TYPE" = "version-update:semver-major" ]; then
@@ -141,9 +138,6 @@ jobs:
           wait_for dependency-review.yml 60
 
           case "$ECOSYSTEM" in
-            npm|npm_and_yarn)
-              wait_for web-verify.yml 60
-              ;;
             github_actions)
               # 工作流文件的改动不会影响 APK，Android 构建已按 paths-ignore 跳过。
               wait_for actionlint.yml 60

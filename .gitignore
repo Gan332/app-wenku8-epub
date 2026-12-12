@@ -1,15 +1,10 @@
 node_modules/
-data/*
-!data/.gitkeep
-output/*
-!output/.gitkeep
-dist/
-release/
-work/
-outputs/
+
+# 已下线并隐藏的旧 Web 版实现（保留在本地，不入库）
+.legacy-web/
+
 *.log
 .DS_Store
-public/mobile-core.js
 android/.gradle/
 android/local.properties
 android/**/build/

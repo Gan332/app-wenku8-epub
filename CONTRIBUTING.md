@@ -8,9 +8,8 @@
 
 | 用途 | 要求 |
 | --- | --- |
-| Android 构建 | JDK 21、Gradle 9.6.0、AGP 9.4.1（由 wrapper 提供） |
+| Android 构建 | JDK 21、Gradle 9.9.2、AGP 9.5.3（由 wrapper 提供） |
 | Rust 解析核心 | Rust 工具链（仅 `rust/epub-core` 需要） |
-| Web 版 | Node.js 20+ |
 | 推送 | `gh` CLI（本机路径 `D:\SW\gh\gh.exe`） |
 
 ## 不要在本地跑 Gradle 构建

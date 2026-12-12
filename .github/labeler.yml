@@ -10,16 +10,6 @@ rust:
       - any-glob-to-any-file:
           - "rust/**"
 
-web:
-  - changed-files:
-      - any-glob-to-any-file:
-          - "src/**"
-          - "public/**"
-          - "test/**"
-          - "server.js"
-          - "package.json"
-          - "package-lock.json"
-
 relay:
   - changed-files:
       - any-glob-to-any-file:

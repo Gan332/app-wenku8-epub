@@ -6,22 +6,14 @@ on:
       - main
     tags:
       - 'v*'
-    # 纯文档改动不跑 5 分钟 APK 构建；标签推送不受 paths 过滤（GitHub 对 tag 不评估路径）
+    # 纯文档改动不跑 APK 构建；标签推送不受 paths 过滤（GitHub 对 tag 不评估路径）
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
-      - 'site/**'
       - '.github/ISSUE_TEMPLATE/**'
       - 'LICENSE'
-      # 网页版由 web-verify.yml 负责，不必为 Node 改动重跑 Android 构建
-      - 'src/**'
-      - 'public/**'
-      - 'test/**'
+      # 中继是可选的自建组件，改动它不必重跑 Android 构建
       - 'relay/**'
-      - 'scripts/**/*.js'
-      - 'server.js'
-      - 'package.json'
-      - 'package-lock.json'
       - '.github/dependabot.yml'
       - '.github/labeler.yml'
       - '.github/release-drafter.yml'
@@ -32,17 +24,9 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
-      - 'site/**'
       - '.github/ISSUE_TEMPLATE/**'
       - 'LICENSE'
-      - 'src/**'
-      - 'public/**'
-      - 'test/**'
       - 'relay/**'
-      - 'scripts/**/*.js'
-      - 'server.js'
-      - 'package.json'
-      - 'package-lock.json'
       - '.github/dependabot.yml'
       - '.github/labeler.yml'
       - '.github/release-drafter.yml'

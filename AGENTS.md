@@ -1,265 +1,202 @@
 # AGENTS.md
 
-文库 EPUB 工坊（`app-wenku8-epub`）的智能体工作说明。本文件记录项目约定、构建验证方式和远程同步流程，任何自动化代理在修改仓库前都应先阅读。用中文输出
+> `app-wenku8-epub` 的代理工作手册。**动手前先读 §0 与 §1**，按路由表进入对应章节；所有输出用中文。
+> 本文件只记录仍然生效的约定。版本升级的来龙去脉放在附录 A，不要把它们重新写回正文。
 
-## 1. 项目概况
+## 0. 铁律与禁止事项
 
-一个把 wenku8 公开轻小说整理为 EPUB 的应用，包含两套实现：
+**构建与发布**
 
-- `public/` + `src/`：本机单用户 Web 版本（Express + 原生前端）
-- `android/`：独立的原生 Android 版本（Kotlin + Jetpack Compose + MiuiX）
-- `rust/epub-core/`：EPUB 结构解析的 Rust 核心（编译为 Android JNI 的 `libepub_core.so`）
-- `data/`、`output/`：Web 版运行时的书目数据与 EPUB 产物目录（已 gitignore）
+1. **不要在本地执行 Gradle 构建**。Android 编译、单测、APK 全部走 GitHub Actions（§5.1）。
+2. **不要使用 `git push`**。推送一律走 Git Database API（§6）。
+3. 不要提交 APK、密钥、签名文件、`local.properties`、`rust/target/`、`android/app/src/main/jniLibs/`。
+4. 不要覆盖已发布的 Release 标签；预发布标签带 `-alphaNN` / `-betaNN` / `-rcN`。
+5. 改了 `proguard-rules.pro` 或引入新库后，release APK **必须真机冒烟**，`assembleRelease` 通过不算数。
 
-当前主要发版对象是 **Android 原生应用**。Android 版本不需要 Node.js 服务，WebView 仅用于 wenku8 登录。
+**网络与数据**
 
-当前版本：`0.19.0-alpha05`（versionCode 30，见 `android/app/build.gradle.kts`，以该文件为准）
-发布节奏：0.18.x 为**预发布**（prerelease，标签带 `-alphaNN`），功能收敛后再转正式版。
-包名：`com.example.hyperreader`（由 `com.wenku8.epubstudio` 于 0.9.0 重命名，非原地改名，升级需数据迁移）
+6. 访问源站只能走 `Wenku8HttpClient`（或书源注入的等价客户端），不得让第三方库自建客户端绕过全局限流、429 退避与重定向复校验。
+7. 只允许白名单内的 host；阻止本机/内网地址；重定向后重新校验；不得绕过登录、验证码或 Cloudflare。
+8. 会话、公开抓取、图片、中继四条链路必须分离：用户会话 Cookie 只发往 wenku8 自身域名；公开页与中继不得携带 `jieqiUserInfo` / `PHPSESSID`；图片只走图片白名单。
+9. 不要把用户密码、Cookie 明文、`cf_clearance` 写入代码、日志或仓库。
+10. EPUB 解包必须限制总大小、条目大小，并拒绝路径穿越。
+11. 全项目只能有一个 `preferencesDataStore(name = "wenku8_settings")` 实例，位于 `data/AppDataStore.kt`。
 
-仓库地址：`https://github.com/Gan332/app-wenku8-epub`
+**架构与 UI**
 
-## 2. 技术栈
+12. 界面只用 MiuiX。不得引入 `androidx.compose.material` / `material3` / `material-icons`。
+13. `com.xyreader` 不得反向依赖 `com.example.hyperreader`；只通过 `ReaderGraph` + `ReaderRepository` 注入。
+14. 页名、返回目标、系统返回键、底栏显隐只从 `ui/PageChrome.kt` 读取，页内不得再写同名大标题或「‹ 返回」按钮。
+15. 详情、阅读、导出是三条独立链路：详情不调 `resolveForExport()`，阅读不经过导出解析，导出不假定已有详情。
+16. 阅读器不得硬编码 `ThemeController` / `ColorSchemeMode`；主题统一由 `ui/AppMiuixTheme.kt` 注入。
+17. 修改 EPUB 解析或新增解析逻辑时，必须同时新增/更新测试夹具。
 
-### Android
+**工具使用（Codex CLI）**
 
-- Kotlin
-- Jetpack Compose
-- MiuiX `v0.9.5-rc04`（依赖坐标 `top.yukonga.miuix.kmp:miuix-ui` + `miuix-core` + `miuix-icons-symbol` + `miuix-preference`）
-- ~~Material3~~（0.9.3 起全量移除，界面统一 MiuiX，material 依赖已从构建中断开）
-- OkHttp
-- Jsoup
-- DataStore Preferences
-- AndroidX Security Crypto（Keystore 加密 Cookie）
-- AGP 9.5.3 / Kotlin 2.5.0 / Gradle 9.9.2 / Compose Multiplatform 1.13.0
-- Compile SDK 37.2（minor 2，MiuiX 0.9.5 要求）/ Target SDK 36 / Min SDK 26
-- JDK 21
+18. 优先使用 Codex CLI 原生工具，不要用 shell 命令替代：读取文件用 `Read`，修改文件用 freeform `patch`（`apply_patch`），搜索用 `grep` / `glob`，浏览目录用原生目录工具。
+19. 修改文件一律走 freeform `patch`（`*** Begin Patch`）格式，保留精确上下文；不要整文件覆盖，也不要用 `Set-Content`、`>`、`sed -i` 等命令直接改文件。
+20. 只有原生工具无法完成时才回退到 shell（运行构建、Git 操作、移动/删除目录、执行脚本等），并在需要时说明原因。
 
-### 0.9.x 升级踩过的坑（务必先读）
+## 1. 快速路由
 
-1. **Maven 坐标在 0.9.0 变了**。旧坐标 `top.yukonga.miuix.kmp:miuix` 在 Maven Central 上止于
-   `0.8.8`，0.9.x 只发布在新坐标 `miuix-ui` / `miuix-core`（`miuix-icons` / `miuix-icons-symbol` 同版本序列）。
-2. **`platforms;android-37` 这个包不存在**。SDK 37 起平台包强制带小版本号，基础包是
-   `platforms;android-37.0`（`source.properties` 里 `ApiLevel=37.0`、`IsBaseSdk=true`，
-   安装目录 `android-37.0/`）。`build-tools` 对应 `build-tools;37.0.0`。
-   MiuiX 0.9.5-rc02 起 AAR 要求 **`minCompileMinorSdk=2`**，rc04 沿用，必须装 `platforms;android-37.2`，
-   `compileSdk` 用新 DSL `compileSdk { version = release(37) { minorApiLevel = 2 } }`。
-3. **MiuiX 0.9.5-rc02 起的 AAR 强制 `compileSdk >= 37`（minor 2）**，`targetSdk` 可以保持 36。
-4. **AGP 9.5.2 强制 Gradle >= 9.9.x**。`gradle-wrapper.properties` 和 workflow 里的
-   `gradle/actions/setup-gradle` 的 `gradle-version` **两处必须一致**，只改一处会在
-   `com.android.internal.version-check` 挂掉。
-5. **`kmp.extra` 包已整体删除**，`SuperDialog` → `top.yukonga.miuix.kmp.overlay.OverlayDialog`。
-6. 0.9.4 中 **`TextStyles`（14 个字段）、`ThemeController`、`ColorSchemeMode`、`MiuixTheme`
-   签名均未变化**，主题层代码不需要为升级而改。
-7. **rc04 起图标改用可变字重符号集**：`miuix-icons` 换为 `miuix-icons-symbol`，
-   `MiuixIcons.X`（`icon.extended`）已移除，改为 `MiuixIcons.Symbol.X` +
-   `Icon(painter = rememberSymbolPainter(...))`；`Close` 在符号集中叫 `Close1`。
-   `rememberLayerBackdrop(backgroundColor = surface)` 把底色的绘制并进离屏录制，
-   不要再在 block 里手写 `drawRect(surfaceColor)`。
+| 要改什么 | 先读 | 主要落点 | 守卫/测试 |
+| --- | --- | --- | --- |
+| 主题、颜色、系统栏、尺寸、动效 | §3.4 | `ui/AppMiuixTheme.kt`、`SystemBars.kt`、`UiDimens.kt`、`Motion.kt` | `DesignTokenTest`、`SystemBarsTest`、`MotionLogicTest` |
+| 顶栏标题、返回键、页面层级 | §3.5 | `ui/PageChrome.kt`、`ui/StudioApp.kt` | `PageChromeTest` |
+| 网络、403、白名单、入口轮换 | §3.1 | `core/Wenku8Url.kt`、`Wenku8NetProtocols.kt`、`Wenku8HttpClient.kt`、`Wenku8Endpoint.kt` | `NetProtocolsTest`、`ClientParityTest`、`ImageUrlTest`、`RelayEndpointTest` |
+| 登录、会话、Cloudflare 验证 | §3.2 | `auth/`、`core/Wenku8SessionStore.kt` | `ClearanceCookieTest`、`CfChallengeStateTest` |
+| 探索页、榜单、标签 | §4.1 | `core/ExploreFeed.kt`、`ExploreRepository.kt`、`ui/ExploreScreen.kt` | `ExploreFeedTest`、`ExploreParserTest`、`ExploreStateTest`、`SessionExploreTest` |
+| 书籍详情 | §4.2 | `core/ExploreDetailRepository.kt`、`ui/ExploreDetailScreen.kt` | `SeamlessFlowTest` |
+| 导出向导、EPUB | §4.2 / §4.4 | `service/ExportJobManager.kt`、`epub/` | `ExportPipelineTest`、`ExportWizardTest`、`EpubRefactorTest` |
+| 阅读器、在线章节、进度 | §4.3 | `com/xyreader/`、`reader/` | `CoreSmokeTest`、`OnlineReaderTest`、`LnrOnlineReadingSourceTest` |
+| 封面、插图、图片缓存 | §4.5 | `ui/cover/` | `CoverSizingTest`、`CoverCacheTrimTest`、`ImageRetryTest` |
+| 书架、标签、分组、统计 | §4.6 | `data/BookshelfRepository.kt`、`ui/Bookshelf*.kt`、`Reading*.kt` | `ShelfTagsTest`、`BookshelfGroupsTest`、`ReadingStatsDerivedTest` |
+| 设置页、配置迁移、更新 | §4.7 | `ui/SettingsScreen.kt`、`settings/`、`core/AppUpdate.kt` | `ConfigTransferTest`、`BackupTransferTest`、`AppUpdateTest` |
+| 书源切换、哔哩轻小说 | §4.8 | `core/Bilinovel*.kt`、`Wenku8Application.kt` | `BilinovelParserTest` |
+| Rust 解析 | §4.4 | `rust/epub-core/` | CI `cargo test` |
+| 发版 / 推送 | §6 / §7 | `build.gradle.kts`、`CHANGELOG.md`、`docs/RELEASE_NOTES_*` | GitHub Actions |
 
+## 2. 项目概况
 
-### 数据源
+### 2.1 组成
 
-- Wenku8 是唯一注册的数据源
-- 通过 `NovelDataSource` 抽象，后续可扩展
-- 探索页参考 LightNovelReader 的 `ExplorePageProvider` 思路
-- 源站编码为 GBK/GB18030，解析前必须正确解码
-- 请求有全局限流、HTTP 429 `Retry-After` 和退避重试
+| 路径 | 说明 |
+| --- | --- |
+| `android/` | 原生 Android 应用（Kotlin + Compose + MiuiX），当前主要发版对象 |
+| `rust/epub-core/` | EPUB 结构解析 Rust 核心，编译为 Android JNI `libepub_core.so` |
+| `relay/worker.js` | 可选的自建 Cloudflare Worker 中继（Android 网络设置使用） |
 
-## 3. 目录结构
+Android 应用不需要 Node.js 服务，WebView 只用于 wenku8 登录与 Cloudflare 验证。
+
+### 2.2 版本与发布
+
+- 当前版本：`0.19.0-alpha05`，`versionCode = 30`；以 `android/app/build.gradle.kts` 为准。
+- 包名 / namespace：`com.example.hyperreader`（0.9.0 由 `com.wenku8.epubstudio` 重命名，升级需数据迁移）。
+- 仓库：`https://github.com/Gan332/app-wenku8-epub`
+- 发布节奏：`0.19.x-alphaNN` 为预发布；功能收敛后发正式版。版本号语义化，不覆盖已发布标签。
+
+### 2.3 技术栈
+
+- Kotlin `2.5.0` / Compose Multiplatform `1.13.0` / AGP `9.5.3` / Gradle `9.9.2` / JDK 21
+- MiuiX `0.9.5-rc04`：`top.yukonga.miuix.kmp:miuix-ui`、`miuix-core`、`miuix-icons-symbol`、`miuix-preference`（构建中还声明了 `miuix-glass` / `miuix-blur` / `miuix-material`，均为 MiuiX 坐标，不是 androidx material）
+- Compile SDK 37.2（minor 2）/ Target SDK 36 / Min SDK 26
+- OkHttp、Jsoup、DataStore Preferences、AndroidX Security Crypto（Keystore 加密 Cookie）
+- 不使用 Room、Coil、Glide、Material3
+
+### 2.4 入口与信息架构
+
+- Manifest 启动 Activity 是 `.MainActivity`，类定义在 `ui/StudioApp.kt`，不是独立文件。找入口别搜 `MainActivity.kt`。
+- 底部导航四项：**阅读 / 书架 / 探索 / 设置**（`StudioTab`），默认首屏是阅读。
+- 覆盖页优先级：同作者 > 详情 > 探索展开页 > 导出记录 > 搜索 > 书签 > 导出向导 > 主导航。
+- 设置二级页（`SettingsSection`）：概览、账号、网络、主题与外观、阅读器设置、阅读统计、书目缓存、配置导入导出、关于。
+- 导出不是一级入口：只在书架卡片菜单与探索详情里；向导是全屏覆盖层（`StudioUiState.exportStep != null`）。
+
+### 2.5 目录速查
 
 ```text
-rust/epub-core/               Rust EPUB 结构解析 → libepub_core.so（JNI 快路径，见 §4.10）
-
-android/app/src/main/java/com/example/hyperreader/
-├── Wenku8Application.kt         依赖容器：设置、书架、统计、数据源、任务
-├── auth/                        wenku8 登录 WebView（LoginActivity）
-├── core/                        URL 白名单、HTTP、Cookie、解析、书目索引、探索数据源
-├── data/                        DataStore：设置、书架、阅读统计
-├── epub/                        EPUB 3 + NCX 打包
-├── file/                        EPUB 保存、分享、字体导入
-├── http/                        全局限流 HttpRateLimiter
-├── model/                       业务模型（Book、Chapter、BookshelfEntry 等）
-├── reader/                      EPUB 解析、阅读器宿主（XyReader/OnlineReader）、数据桥、进度
-├── service/                     导出任务队列、前台进度通知
-├── settings/                    设置模型与 DataStore 仓储、配置导入导出
-└── ui/                          Compose 页面、ViewModel、封面缓存（ui/cover/）
-
-android/app/src/main/java/com/xyreader/     ← xy-reader 阅读器（保留上游包名，见 §4.8）
-├── core/                        契约与配置：PageSource/Chapter、ReaderPrefs、ArchiveFactory、ReaderGraph
-├── archive/                     页面源：NovelPageSource（排版引擎）、各压缩包/PDF/MOBI 页面源
-├── reader/                      ReaderScreen（阅读界面）、ReaderViewModel、PageZoom
-└── ui/                          ReaderConfigScreen、NovelSpacingControls、Common
-
-android/app/src/main/java/io/nightfish/lightnovelreader/api/   ← LNR 书源抽象（见 §4.5.1）
-├── web/                         书源契约、注册表、探索页/搜索提供者与过滤器
-├── book/ explore/ content/      书本/章节模型、内容组件、探索页模型
-└── identifier/ serializer/ xml/ text/ image/ util/ error/ plugin/
+android/app/src/main/java/
+├── com/example/hyperreader/
+│   ├── Wenku8Application.kt   依赖容器：设置、书架、统计、书源、任务
+│   ├── auth/                  登录与 Cloudflare 验证 Activity
+│   ├── core/                  URL/HTTP/Cookie/解析/书目索引/探索/书源/更新
+│   ├── data/                  DataStore：设置、书架、任务、阅读统计
+│   ├── epub/                  EPUB 3 + NCX 打包（CLASSIC / POTATO）
+│   ├── file/                  EPUB 保存、分享、字体导入
+│   ├── http/                  全局限流 HttpRateLimiter
+│   ├── model/                 Book、Chapter、BookshelfEntry、ShelfTags
+│   ├── reader/                XY 阅读器宿主、在线章节、进度、书签中心
+│   ├── service/               导出任务队列、前台进度通知
+│   ├── settings/              设置模型、仓储、配置迁移、刷新率
+│   └── ui/                    Compose 页面、ViewModel、主题、封面
+├── com/xyreader/              上游阅读器（保留包名）：core/archive/reader/ui
+└── io/nightfish/lightnovelreader/api/   LNR 书源契约（vendored）
+rust/epub-core/                Rust EPUB 结构解析
+relay/worker.js                Cloudflare Worker 中继
+.github/workflows/             CI（Android / lint / dependabot）
+docs/                          发布说明与版本记录
 ```
 
-入口：Manifest 声明的启动 Activity 是 `.MainActivity`，但它**不是独立文件**，类定义在
-`ui/StudioApp.kt`（`proguard-rules.pro` 的 keep 规则也指向它）。找入口别搜 `MainActivity.kt`。
+## 3. 全局约束
 
-页面：**书架**（含书籍操作二级菜单）、**探索**（书籍详情全屏页）、**设置**（二级：主题与外观/阅读器设置/阅读统计/书目缓存/关于）。0.17.0 起**导出**不再是一级入口，而是书架卡片菜单里的次级动作，其向导是全屏覆盖层（`StudioUiState.exportStep != null`）。
+### 3.1 网络、源站与安全
 
-## 4. 关键设计约束
+#### 链路分层
 
-### 4.1 主题统一
+| 链路 | 用途 | 客户端 | 允许 host | Cookie |
+| --- | --- | --- | --- | --- |
+| 会话 | 站内搜索、`toplist.php`、`tags.php`、登录 | `Wenku8HttpClient` + `Wenku8SessionStore` | `www.wenku8.net` / `.cc` | 用户本人会话 |
+| 公开 | 探索首页/年榜/月榜、`articleinfo`、目录、作者页、书目列表 | `Wenku8HttpClient`（无会话）或 `ExplorePublicSource` | 同上，或合规中继 | 无，仅可带 `cf_clearance` |
+| 目录抓取 | `CatalogCrawler` / `CatalogRepository` | 独立无会话客户端 | 同上 | 无 |
+| 图片 | 封面、在线插图 | `CoverRepository` + 共享无 Cookie 客户端 | 图片白名单 | 无 |
+| 哔哩轻小说 | 详情、目录、正文、探索、搜索 | `bilinovelHttp` | `linovelib.com` / `bilinovel.net` / `bilinovel.com` | 仅该站验证 Cookie |
+| 应用更新 | APK 下载 | 独立客户端 | `gh-proxy.org` / `v4.gh-proxy.org` | 无 |
 
-首页和阅读器必须共用 `ui/AppMiuixTheme.kt`，禁止在阅读器里硬编码 `ThemeController` 或 `ColorSchemeMode`。
+页面请求只能使用 `Wenku8Url.assertAllowed`；图片请求才可用 `assertAllowedImage`。图片白名单为
+`img.wenku8.com`、`pic.wenku8.com`、`pic.777743.xyz`、`img3.readpai.com`，**只作用于图片**。
 
-- 主题模式、动态色、强调色来自 DataStore
-- MiSans 字体通过 `AppMiuixTheme` 统一注入
-- 阅读正文背景可独立自定义，但控件、BottomSheet、工具栏跟随应用主题
+- `wenku8.com` 已停放（证书 `CN=s1.n9z.net`），白名单保留仅为兼容历史链接，**不要请求**。
+- 阻止本机与内网地址；Cookie 用 Keystore 加密保存，过期清理。
+- EPUB 解包限制总大小与单条目大小，拒绝 `..`、绝对路径、符号链接等穿越形式。
 
-### 4.2 安全与源站边界
+#### 客户端协议与 403
 
-- 只允许 wenku8.net / wenku8.cc / wenku8.com，以及独立书源哔哩轻小说的
-  `linovelib.com` / `bilinovel.net` / `bilinovel.com`（含子域，见 §4.14）
-- **图片专用白名单**（0.19.0）：图片下载额外放行站点自有图床 `img.wenku8.com` / `pic.wenku8.com` /
-  `pic.777743.xyz`（`Wenku8Url.isAllowedImageHost` / `assertAllowedImage`）。它**只作用于图片请求**，
-  页面、接口、会话链路一律仍只用上面三个域（`assertAllowed` 不变）
-- 阻止本机和内网地址，重定向后重新校验
-- Cookie 使用 Keystore 加密保存，过期需清理
-- EPUB 解析必须限制解压大小、条目大小，并拒绝路径穿越
+- HTTP/2 优先（ALPN，回落 HTTP/1.1），TLS 1.3 优先（回落 1.2）；声明集中在 `core/Wenku8NetProtocols.kt`，由 `NetProtocolsTest` 锁定。
+- 页面请求带完整导航头组（`Wenku8NetProtocols.headers()`）：`Sec-Fetch-*`、`Upgrade-Insecure-Requests`、浏览器 `Accept`；图片用独立的 `Wenku8NetProtocols.imageHeaders`，不冒用 `document`。
+- **`Accept-Encoding` 必须显式声明 `gzip, deflate`**。OkHttp 默认只发 `gzip`，Cloudflare 会据此下发 managed challenge；显式声明会关闭透明解压，因此 `Wenku8HttpClient` 必须按 `Content-Encoding` 自行解压（`decodeHttpContent`）。
+- **不要声明 `br` / `zstd`**：OkHttp 解不开，而服务端会真的返回该编码。
+- 2026-11 实测：同一网络下只把 `Accept-Encoding` 从 `gzip, deflate` 改为 `gzip`，立即 `403 Cf-Mitigated: challenge`；UA、Sec-Fetch、Cookie、HTTP 版本、TLS 栈、IPv4/IPv6 都不是决定项。不要把这套头改回去。
+- User-Agent 使用与平台一致的标准 Android Chrome 形态，但 UA **不用于**绕过访问控制。登录 WebView 必须使用 `Wenku8NetProtocols.USER_AGENT`。
+- 源站常声明 gbk/gb2312，实际按 **GB18030** 解码（`Wenku8Encoding`）。
 
+#### 入口轮换、图片与中继
 
-**会话链路**（合规路径，依据 §4.5.3 第2 条）：只携带 `Wenku8SessionStore` 里
-**用户本人**的会话 Cookie，经 `Wenku8HttpClient` 访问（限流/退避不变），实现分别在
-`core/Wenku8SearchProvider`（搜索页）、`core/ExploreRepository`（榜单/标签）。
-返回登录页即清会话并提示重新登录，
+- 直连入口 `.net → .cc`：遇 CF 拦截或 TLS 证书异常换一个边缘入口重试一次（`Wenku8Endpoint.rotateHost`），两个都失败就原样抛出。
+- 起始入口由「设置 → 网络 → 直连入口」决定（`DirectEntry`，默认 `.net`），只影响第一次请求；规范 URL、书架与 EPUB 内链永远是 `www.wenku8.net`。
+- 入口轮换与中继只改写**入口域**（`Wenku8Url.isEntryHost`）。图片 CDN 一律直连，改写过去会 404。
+- 图片地址解析出口统一走 `Wenku8Url.normalizeImage`：相对 `/image/…` → `img.wenku8.com`，`/pictures/…` → `pic.wenku8.com`，http → https。
+- 中继只是公开页的传输路径替换：端点由用户填写，只接受 `https://域名[:端口]`，拒绝 http、IP 字面量、内网、明文凭据与 wenku8 自身域名；默认关闭。
+- 中继只作用于公开端点（`articleinfo`、目录、`/zt/sugoi/`、`/zt/booklist/`、作者页）；`search.php`、`toplist.php`、`tags.php`、`login.php` 与来源地址永远直连。
+- 中继 URL 在解析出口必须用 `Wenku8Endpoint.restoreToDirect` 还原，真正下载前用 `toRelayUrl` 改写；封面缓存键保持直连 URL。`Wenku8Url.carriesSession` 是 Cookie 归属的唯一判据，`Wenku8SessionStore.cookieJar()` 存取两侧都用它过滤，中继永远收不到会话 Cookie。
+- 中继路径白名单与 `relay/worker.js` 的 `ALLOWED` 是同一份契约，改一边必须改另一边（`RelayEndpointTest.relayPathContractMatchesWorkerAllowList`）。
+- 全局限流默认 1 秒/请求；429 按 `Retry-After` 退避，不要用并发或自建客户端绕过。
 
-三条链路都用 `core/Wenku8SessionStore.kt` 里的 `SessionGate`（`hasSession` / `clear`）
-拿会话，而不是直接依赖实现类——实现类要 Context + Keystore，JVM 单测里构造会 `Stub!`。
+### 3.2 会话、公开抓取与验证
 
-搜索页的分页口径（0.15.0 起）：请求带 `page=`（从 1 开始），**页码以请求参数为准**，
-`em#pagestats` 只用于推断总页数（认 `2/5`、`共5页`），否则退回「下一页」锚点；
-请求序号（`StudioViewModel.searchRequestId`）保证旧响应不覆盖新结果。
+- 会话链路只使用 `Wenku8SessionStore` 里**用户本人**的会话，经 `Wenku8HttpClient` 访问；返回登录页即清会话并提示重新登录。实现分别在 `core/Wenku8SearchProvider`（搜索页）、`core/ExploreRepository`（榜单/标签）。
+- 三条会话链路统一通过 `SessionGate`（`hasSession` / `clear`）取会话，不要直接依赖实现类——实现类需要 Context + Keystore，JVM 单测里构造会 `Stub!`。
+- 搜索页分页：请求带 `page=`（从 1 开始），**页码以请求参数为准**；`em#pagestats` 只用于推断总页数（认 `2/5`、`共5页`），否则退回「下一页」锚点。`StudioViewModel.searchRequestId` 保证旧响应不覆盖新结果。
+- 公开页必须使用独立的无会话客户端，即使设备已登录也不得携带 `jieqiUserInfo` / `PHPSESSID`。公开页页眉自带登录表单，**不能按 HTML 判断登录墙**，只看最终落地 URL。
+- 唯一例外是 `cf_clearance`：它由 `Wenku8SessionStore.clearanceCookieJar()` 单独承载，只发这一枚，只发往 wenku8 域名。
+- 凭证按 host 分开存（如 `cf_clearance@www.wenku8.cc`）；验证窗口打在当前直连入口（`directRewire`，忽略中继），通过后钉住该入口。换镜像要重新验证，不能把 `.net` 的 token 回放到 `.cc`。
+- **不要假定 `cf_clearance` 一定有效**：部分网络下回放仍会被挑战。客户端自动挂起重试、必要时提示重新验证。
+- 挑战页统一归类为 `UPSTREAM_CHALLENGE`（`Wenku8Parser.looksLikeChallenge()`，含 gzip 解码）。**不自动弹窗**；验证入口只在「设置 → 网络 → 浏览器验证」与在线阅读错误页按钮。
 
-免登录抓取（上表白名单）由 `CatalogCrawler` / `CatalogRepository` 负责，必须使用
-**独立的无会话 Cookie 客户端**，即使设备存在登录态也不得携带 `jieqiUserInfo` / `PHPSESSID`；
-与会话链路分开，两条链路不要混用。
+### 3.3 状态与持久化
 
-唯一例外是 Cloudflare 的 `cf_clearance`（人机验证通过凭证，**不是账号凭据**）：
-用户在验证窗口亲手通过后，公开链路必须能带上它，否则验证对公开页无效（见 §4.2.1）。
-它由 `Wenku8SessionStore.clearanceCookieJar()` 单独承载——只发这一枚，且只发往 wenku8 域名。
+- 设置、书架、阅读统计、阅读进度、书签、收藏均使用 DataStore，不引入 Room。
+- `preferencesDataStore(name = "wenku8_settings")` 全项目只有一个实例，位于 `data/AppDataStore.kt`。
+- 阅读统计只在阅读器前台 `onStart` 到 `onStop` 之间累计，单次最长 30 分钟。
+- 书架条目按 `id` / `bookId` 去重；标签存在 `BookshelfEntry.tags`，规范化统一走 `model/ShelfTags.kt`（去 `#`、合并空白、大小写不敏感去重、单本最多 8 个且每个 16 字）。标签筛选只影响列表呈现，不改变排序、分组与置顶。
+- 阅读统计的 `recentSessions` 只保留最近 200 条（`MAX_RECENT_READING_SESSIONS`），仅用于「最近阅读」；旧 JSON 缺字段按默认值解码，不要写迁移代码。
+- 阅读器数据键前缀 `xy_reader_`：配置 `xy_reader_prefs`、书签 `xy_reader_bookmarks`、收藏 `xy_reader_favorites`、页进度 `xy_reader_page_<bookId>`、在线进度 `xy_reader_online_progress_<bookId>`。
 
-用户可自行为公开页配置**第三方中继**（见 §4.11）；那是传输路径的可选替换，
-**不改变本节的端点白名单，也不新增任何接口**。
+### 3.4 UI / Compose / MiuiX
 
-### 4.2.1 客户端协议与 403 口径（0.18.0）
+- 控件高度、页面边距、字号一律取 `ui/UiDimens.kt` 的令牌（`touchMin` / `rowMin`、`spaceXXS…spaceXL`、`captionSmall…display`、`MOTION_*`）；按钮最小触摸区用 `UiDimens.touchMin`（48dp），不要写裸 `48.dp`。只有装饰性小值（进度圈直径、圆角等）允许直接写数值。
+- 阅读器另有一份 `com/xyreader/core/ReaderDimens.kt`：因为不能反向依赖宿主，数值必须与 `UiDimens` 逐项一致；`DesignTokenTest` 同时锁定「两处数值相等」与「阅读器界面不出现裸 `dp`/`sp`」。
+- 动效统一用 `ui/Motion.kt`（阅读器侧为 `com/xyreader/core/ReaderMotion.kt`），时长经 `Motion.duration()` 换算，必须尊重系统「移除动画」（`ANIMATOR_DURATION_SCALE=0` 时归零）。长列表交错延迟只对前 `Motion.STAGGER_VISIBLE_LIMIT` 项累加。
+- 所有 `tween(...)` 的时长都不得写裸常量；`animateItem()` 的 spec 也必须走 `Motion`，默认 spring 不响应系统动画缩放。
+- 入场动画必须真的会播：`animateFloatAsState(targetValue=…)` 首次组合时初值即终值，等于没做。用 `Animatable` + `LaunchedEffect`，或 `AnimatedVisibility(visibleState = remember { MutableTransitionState(false).apply { targetState = true } })`。
+- 加载态用 `ui/StateBlocks.kt` 的 `LoadingBlock`；空态用 `EmptyState`；骨架用 `ShimmerLine`（整行）或 `ShimmerBlock`（非整行）。骨架尺寸必须与真实内容一致；同一屏不要同时出现骨架与转圈。
+- 长列表用 `LazyColumn`；读图/解析放 `Dispatchers.IO`。
+- 界面只用 MiuiX，有单测 `mainSourcesUseNoMaterialComponents` 守卫。主题色从 `MiuixTheme.colorScheme` 获取，不要写死颜色。
+- 系统栏跟随应用主题：主界面与 Cloudflare 验证窗口在 `AppMiuixTheme` 内调用 `ui/SystemBars.kt` 的 `SyncSystemBars()`，由 `MiuixTheme.colorScheme.surface` 决定图标明暗，并设置 `window.isNavigationBarContrastEnforced = false`（API 29+）。
+- 根 `Scaffold` 的 `containerColor` 必须是 `MiuixTheme.colorScheme.surface`（不能透明），否则底栏与手势区会露出窗口背景色。
+- 阅读器是例外：`com.xyreader` 不得依赖宿主，由 `ReaderPagerArea` 按阅读背景 `bgColor.luminance()` 同步手势条明暗；`ReaderWindow` 同样关闭对比度底衬。不要改成固定 `SystemBarStyle.dark`。
 
-**客户端口径（对齐 LNR `Wenku8Api`，0.18.0）**：
-- **HTTP/2 优先**（ALPN 协商，回落 HTTP/1.1）、**TLS 1.3 优先**（回落 1.2），在`core/Wenku8NetProtocols.kt` 声明并由 `NetProtocolsTest` 锁定；
-- 请求头是**完整导航头组**（`Sec-Fetch-Dest: document` / `Sec-Fetch-Mode: navigate` / `Sec-Fetch-Site` / `Sec-Fetch-User`、`Upgrade-Insecure-Requests`、`Accept: …image/avif,image/webp`），
-  图片请求用独立的 `image` 语义头组（`Wenku8NetProtocols.imageHeaders`），不冒用 `document`；
-- **`Accept-Encoding` 必须显式声明 `gzip, deflate`**（2026-11 实测的关键判据）。OkHttp 默认只发
-  `Accept-Encoding: gzip`，Cloudflare 会据此把客户端判成脚本并下发 managed challenge
-  （`Cf-Mitigated: challenge` + `Just a moment...`）。显式声明会关闭 OkHttp 的透明解压，
-  因此 `Wenku8HttpClient` 按 `Content-Encoding` 自行解压（`decodeHttpContent`）；
-  **不要声明 `br`/`zstd`**：OkHttp 解不开，而服务端会真的返回该编码；
-- **User-Agent 使用标准浏览器 UA**（与平台一致的 Android Chrome 形态）——但 UA **不用于**绕过任何访问控制，登录墙与验证页照旧按§4.2 处理；
-- **编码**：源站声明 gbk/gb2312 但实际输出 GB18030，一律按 **GB18030** 解码（`Wenku8Encoding`，LNR issue #485）；
-- **直连入口轮换**：`.net → .cc`，遇到 CF 拦截或 TLS 证书异常换一个边缘入口重试一次
-  （`Wenku8Endpoint.rotateHost`），两个都试过则原样抛出，避免把全部镜像打进风控。
-  **起始入口**可在「设置 → 网络 → 直连入口」里选
-  （`DirectEntry` / `Wenku8Endpoint.applyPreferredHost`，默认 `.net`）——只影响第一次请求打哪个镜像，
-  规范 URL、书架与 EPUB 内链永远是 `www.wenku8.net`；
-  `wenku8.com` **不再是入口**：该域 2026 年起已停放（DNS `47.243.247.59`、证书 `CN=s1.n9z.net`），
-  请求必然报 `Hostname www.wenku8.com not verified`，白名单里仅为兼容历史链接保留；
-- **图片域不参与任何改写**：入口轮换（`rewire`）与中继（`toRelayUrl`）只改写**入口域**
-  （`Wenku8Url.isEntryHost`）。改到图片 CDN 的 host 上会让请求落到主站并不存在的
-  `/image/…`（实测 404），封面与插图会静默消失。
+### 3.5 页面外框：页名与返回只有一个来源
 
-**403 排查口径**（2026-11 实测，推翻 0.18.0「与 UA/Referer 无关、波动、只能换网络」的旧结论）：
-
-- 决定项是 **`Accept-Encoding`**。浏览器发 `gzip, deflate, br, zstd`；OkHttp 默认只发 `gzip`。
-  同一网络、同一组头，逐个替换其它变量（UA / Sec-Fetch / 客户端提示 / Cookie / HTTP 版本 /
-  TLS 栈 / IPv4 / IPv6 / Referer）**都 200**；只把 `Accept-Encoding` 改成单纯 `gzip`，
-  立刻 `403 Cf-Mitigated: challenge`；改成 `gzip, deflate` 即 200（服务端选 gzip）。
-  这就是「浏览器能过、App 不能」的真正原因，与 TLS 指纹、HTTP/2 无关。
-- 因此修复在客户端本身：`Wenku8NetProtocols.headers()` 声明 `gzip, deflate`，
-  `Wenku8HttpClient` 自行解压。`cf_clearance` 仍保留（部分网络仍会挑战），但不再是主路径。
-- 挑战页仍按 `UPSTREAM_CHALLENGE` 归类（`Wenku8Parser.looksLikeChallenge()`，含 gzip 解码）；
-  验证窗口只从「设置 → 网络 → 浏览器验证」与在线阅读错误页按钮主动打开，不自动弹窗。
-- 图域`img.wenku8.com` 走 nginx、不经 Cloudflare，**不受影响**（封面/插图链路正常）；
-  插图在 2026 年迁到新图床 `pic.777743.xyz`（同样不经 CF），按 §4.2 的图片白名单放行；
-  页面给的图片常是相对路径或明文 http，解析出口必须走 `Wenku8Url.normalizeImage`
-  （相对 `/image/…` → `img.wenku8.com`、`/pictures/…` → `pic.wenku8.com`、http → https）；
-- `wenku8.com` 镜像已停放（证书 `CN=s1.n9z.net`，TLS 主机名不匹配），白名单里留着但**不要请求**。
-
-应用侧无需为 403 改解析逻辑：`Wenku8Parser.looksLikeChallenge()` 会转成 `UPSTREAM_CHALLENGE`。
-遇到该错误时**不自动弹窗**（403 是常态策略，不是需要点击的挑战，自动打断无意义）；
-验证入口只在「设置 → 网络 → 浏览器验证」与在线阅读的错误页按钮里，由用户主动打开。
-注意登录页 WebView 必须用 `Wenku8NetProtocols.USER_AGENT`（早先版本用的是 App 自家 UA，
-会被当可疑客户端拦下）。
-
-**为什么 WebView 能过而 OkHttp 不能（2026-11 修正）**：不是「WebView 能执行 JS 所以被放行」——
-而是浏览器与 OkHttp 在 `Accept-Encoding` 上不同（见上）。WebView 本来就发完整浏览器编码列表，
-OkHttp 现在显式发 `gzip, deflate`，公开页不再需要先做验证。
-`cf_clearance` 作为兜底保留：按 host 存在 `Wenku8SessionStore`，只发给 wenku8 域名，
-但 **不要假定它一定有效**——实测在部分网络下，用它拿到的 token 回放到 OkHttp 仍然被挑战
-（token 与验证时的会话/握手也有关）。凭证失效时客户端会自动挂起重试、必要时提示重新验证；
-仍不行则用自建中继（§4.13）。
-
-凭证还**与入口域名绑定**：`Wenku8SessionStore` 按 host 分开存（键 `cf_clearance@www.wenku8.cc`），
-验证窗口打在当前直连入口（`Wenku8Endpoint.directRewire`，忽略中继）上，通过后把该入口钉住；
-换镜像后需要重新验证一次，不能把 `.net` 的 token 回放到 `.cc`。
-
-### 4.3 状态与持久化
-
-- 设置、书架、阅读统计、阅读进度均使用 DataStore，不引入 Room
-- `preferencesDataStore(name = "wenku8_settings")` 全项目只有一个实例，位于 `data/AppDataStore.kt`
-- 阅读统计只在阅读器前台 `onStart` 到 `onStop` 之间累计，单次最长 30 分钟
-- 书架条目按 `id`/`bookId` 去重
-- 书架标签存在 `BookshelfEntry.tags`，规范化统一走 `model/ShelfTags.kt`
-  （去 `#`、合并空白、大小写不敏感去重、单本最多 8 个且每个 16 字）；
-  标签筛选只影响列表呈现，不改变排序、分组与置顶
-- 阅读统计的 `recentSessions` 只保留最近 200 条（`MAX_RECENT_READING_SESSIONS`），
-  仅用于统计页「最近阅读」；旧版 JSON 缺字段时按默认值解码，不要写迁移代码
-
-### 4.4 Compose 约定
-
-- 按钮最小触摸区域 48dp（用 `UiDimens.touchMin`，**不要**写裸 `48.dp`）
-- **尺寸令牌**（0.18.0）：控件高度、页面边距、字号一律取 `ui/UiDimens.kt` 的令牌
-  （`touchMin` / `rowMin`、`spaceXXS…spaceXL`、`captionSmall…display`、`MOTION_*`）；
-  只有装饰性小值（进度圈直径、圆角等）允许直接写数值
-- **阅读器另有一份令牌**：`com/xyreader/core/ReaderDimens.kt`。因为 `com.xyreader`
-  不得反向依赖宿主（§4.8 第 1 条），它不能 import `UiDimens`，数值必须与 `UiDimens`
-  逐项一致；`DesignTokenTest` 同时锁定「两处数值相等」与「阅读器界面不出现裸 `dp`/`sp`」
-- **动效**（0.18.0）：统一用 `ui/Motion.kt`（交错入场/按压/展开/shimmer），
-  时长经 `Motion.duration()` 换算，**必须尊重系统「移除动画」**（`ANIMATOR_DURATION_SCALE=0` 时归零）；
-  长列表交错延迟只对前 `Motion.STAGGER_VISIBLE_LIMIT` 项累加，否则靠后的项会等几秒才出现
-  （阅读器侧同源实现是 `com/xyreader/core/ReaderMotion.kt`，独立声明的原因同 `ReaderDimens`）
-  **所有 `tween(...)` 的时长都不得写裸常量**：包括 `animateItem()` 的 spec，
-  默认 spring 同样不行——它不响应系统动画缩放
-- **入场动画必须真的会播**：`animateFloatAsState(targetValue=…)` 首次组合时初值即终值，
-  进场动画等于没做；需要入场动画时用 `Animatable` + `LaunchedEffect`，
-  或 `AnimatedVisibility(visibleState = remember { MutableTransitionState(false).apply { targetState = true } })`
-- **状态呈现**（0.19.0）：加载中用 `ui/StateBlocks.kt` 的 `LoadingBlock`（转圈 + 可选说明），
-  空态用 `EmptyState`（标题 + 可选说明 + 可选动作）；骨架用 `ShimmerLine`（整行）或
-  `ShimmerBlock`（封面等非整行占位）。**骨架尺寸必须与真实内容一致**，否则数据到达时
-  内容整屏跳位；同一屏不要同时出现骨架与转圈两套加载指示
-- 长列表使用 `LazyColumn`，不要一次性构建全部条目
-- 读图/解析类操作放 `Dispatchers.IO`
-- MiuX 组件**唯一**：0.9.3 起 material/material3/material-icons 全量移除，
-  有单测 `mainSourcesUseNoMaterialComponents` 守卫，源码出现 material 引用直接失败
-- 主题色从 `MiuixTheme.colorScheme` 获取，不要写死颜色
-- **系统栏跟随应用主题**（0.19.0）：`enableEdgeToEdge()` 默认只按**系统**深色模式决定
-  状态栏/导航栏图标与底部手势小白条的明暗，而应用主题可独立于系统（浅色/深色/Monet）。
-  主界面与 Cloudflare 验证窗口必须在 `AppMiuixTheme` 内调用 `ui/SystemBars.kt` 的
-  `SyncSystemBars()`，由 `MiuixTheme.colorScheme.surface` 决定图标明暗，并直接设置
-  `window.isNavigationBarContrastEnforced = false`（API 29+），去掉 3 键导航自动加的灰白底衬。
-  根 `Scaffold` 用 `containerColor = MiuixTheme.colorScheme.surface`（不能透明），
-  否则底栏槽位与系统手势区会露出窗口背景色，形成一条与页面不同的色带。
-  阅读器是例外：`com.xyreader` 不得依赖宿主，由 `ReaderPagerArea` 按阅读背景
-  `bgColor.luminance()` 同步手势条明暗（纯白/护眼黄 → 深色图标），`ReaderWindow`
-  同样关闭对比度底衬——**不要**改成固定的 `SystemBarStyle.dark` 一了百了。
-
-### 4.4.1 页面外框：页名与返回只有一个来源（0.19.0-alpha05）
-
-`ui/PageChrome.kt` 的三个纯函数是**唯一**决策点，顶栏标题、返回图标按钮、系统返回键、
-底部导航显隐全部从它读：
+`ui/PageChrome.kt` 的三个纯函数是**唯一**决策点：
 
 | 函数 | 作用 |
 | --- | --- |
@@ -269,100 +206,54 @@ OkHttp 现在显式发 `gzip, deflate`，公开页不再需要先做验证。
 
 硬约束：
 
-1. **页名只由顶栏给**。页内**不得**再画一遍同名大标题（书架/阅读/探索/搜索曾经的
-   `fontSize = UiDimens.display` + 同名文字），否则同一屏两个标题且白占一行高度。
-   守卫：`DesignTokenTest.pageTitlesAreOnlyRenderedByTheTopBar`。
-2. **返回只走 `navigateUp(upTarget)`**。禁止再写页内「‹ 返回」文字按钮；
-   新增覆盖页时必须同时接进 `shellPage()`/`upTarget()`/`chromeTitle()` 三处，
-   `PageChromeTest` 会卡住遗漏的层级（标题为空或返回为 `NONE` 即失败）。
-   守卫：`DesignTokenTest.settingsSubPagesHaveNoInlineBackButton`。
-3. **主导航上必须 `NONE`**：`BackHandler(enabled = upTarget != NONE)`，否则返回键彻底失效。
-4. **导出向导的返回是逐级后退**：`PACKAGING` 退回 `CHAPTERS`（已选章节不丢），
-   其余步骤才 `closeExport()`。
-5. **`SettingsScreen` 里不要再接自己的 `BackHandler`**：根 `StudioApp` 已统一处理，
-   两处都接会互相抢先、首层按下就弹两层。
+1. 页名只由顶栏给。页内不得再画同名大标题（书架/阅读/探索/搜索曾经的 `fontSize = UiDimens.display` + 同名文字）。守卫：`DesignTokenTest.pageTitlesAreOnlyRenderedByTheTopBar`。
+2. 返回只走 `navigateUp(upTarget)`。禁止页内「‹ 返回」文字按钮；新增覆盖页必须同时接进 `shellPage()` / `upTarget()` / `chromeTitle()` 三处。`PageChromeTest` 会卡住遗漏的层级（标题为空或返回为 `NONE` 即失败）。守卫：`DesignTokenTest.settingsSubPagesHaveNoInlineBackButton`。
+3. 主导航上必须是 `NONE`：`BackHandler(enabled = upTarget != NONE)`，否则返回键失效。
+4. 导出向导逐级后退：`PACKAGING` 退回 `CHAPTERS`（已选章节不丢），其余步骤才 `closeExport()`。
+5. `SettingsScreen` 不要再接自己的 `BackHandler`：根 `StudioApp` 已统一处理，两处都接会互相抢先、首层按下弹两层。
 
-### 4.5 探索页（0.14.0 自动获取；LNR 复刻：三标签页）
+### 3.6 信息架构：阅读优先
 
-0.7.0–0.13.0 探索页是**被动触发**的；0.14.0 起改为**自动获取**。当前信息架构按 LNR
-复刻为**三个标签页**，且**没有登录墙**：
+信息架构第一原则：**读者打开应用是为了读，不是为了导出**。
 
-- **首页**：站点主页 `#centers` 的 3 个推荐块（`Wenku8Parser.parseHomeBlocks`）；
-  主页被 403/登录墙拦截或解析为空时，回落到公开年度榜前 3 行（`ExploreFeed.homeFallbackRows()`）
-- **全部**：公开年度精选（当前年往前 5 年）+ 月度新书（当前月往前 3 月）+
-  四类 `toplist.php` 榜单（热门/动画化/今日更新/新书一览）
-- **分类**：官方 `tags.php` 标签（登录后）与本地书目索引标签合并后，最多 49 行
-- 每行横向滑动书卡，行标题右侧箭头进入**全屏展开页**（纵向书卡列表）；
-  年/月榜不翻页，榜单/标签行支持继续翻页与本地筛选
-- 探索页的搜索入口在**顶栏**（`StudioApp` 的 tab action），页内不画大标题与搜索按钮
-- **未登录不弹登录墙**：`requiresSession` 的行（toplist）由 `ExploreState.visibleRows`
-  直接隐藏；公开年/月榜、首页兜底与本地标签始终可用，单行失败只影响本行
+1. 底部导航只有阅读 / 书架 / 探索 / 设置四项；任何导出入口都不得回到一级导航。
+2. 点书即读：书架卡片主体点击 = 打开阅读器（本地 EPUB → `XyReaderActivity`，远程书 → `onlineReaderIntent`，并 `markShelfRead`）。详情与导出在卡片「更多」菜单里。
+3. 详情只有一个实现：书架书与探索书共用 `ExploreDetailScreen` + `ExploreDetailRepository`，不允许第二套详情 UI。
+4. 导出向导是覆盖层：`StudioUiState.exportStep != null` 时全屏接管；状态迁移集中在纯函数 `ExportWizard`，便于单测。
+5. 导出记录独立成页，入口在设置 → 概览与通知栏路由，不占书架页顶部。
+6. 解析逻辑（`ExportJobManager`）与阅读解耦：阅读走 `OnlineReaderActivity` 自己的目录预取与分页源，不经过 `parseSource()` / `resolveForExport()`。
+
+## 4. 功能域
+
+### 4.1 探索与标签
+
+探索页按 LNR 复刻为三个标签页，**没有登录墙**：
+
+- **首页**：站点主页 `#centers` 的 3 个推荐块（`Wenku8Parser.parseHomeBlocks`）；被拦截或解析为空时回落到公开年度榜前 3 行（`ExploreFeed.homeFallbackRows()`）。
+- **全部**：公开年度精选（当前年往前 5 年）+ 月度新书（当前月往前 3 月）+ 四类 `toplist.php` 榜单（热门/动画化/今日更新/新书一览）。
+- **分类**：官方 `tags.php` 标签（登录后）与本地书目索引标签合并，最多 49 行。
+
+每行横向滑动书卡，行标题右侧箭头进入全屏展开页（纵向列表）。年/月榜不翻页；榜单/标签行支持继续翻页与本地筛选。探索页搜索入口在顶栏，页内不画大标题与搜索按钮。
 
 数据链路：
 
-- 分区与行定义由 `ExploreFeed.sections()` 生成；`Wenku8BookSource.exploreSectionSource`
-  （`ExploreSectionSource`）与 LNR 的 `ExplorePageProvider` 共用同一实现
-- 公开年/月榜与首页必须走**无会话**的 `ExplorePublicSource` / `Wenku8HttpClient`，
-  即使设备已登录也不得携带 `jieqiUserInfo` / `PHPSESSID`；
-  解析用 `Wenku8Parser.parsePublicCards` / `parseHomeBlocks`（公开页页眉自带登录表单，
-  不能按 HTML 判登录墙，只看最终落地 URL）
-- `toplist.php` / `tags.php` 仅在用户已登录时走**本人会话**的 `Wenku8DataSource`；
-  未登录时 top 行隐藏、分类退化为本地索引标签
-- 行 URL 在请求前经 `ExploreFeedRow.resolveUrl()` 按当前 `publicBase()` 重新生成：
-  用户切换第三方中继后立即生效，图片 CDN 仍直连（中继白名单不含 `/image/`）
-- 进入探索页即自动抓取当前标签页，并把缺作者/封面的书逐本走 `articleinfo.php` 补全；
-  全局预算 `StudioViewModel.EXPLORE_AUTO_FETCH_LIMIT = 20`（全局限流 1 秒/请求），
-  连续失败 `EXPLORE_PUBLIC_FAILURE_STREAK = 3` 即停止本轮，已补结果写入
-  `ExploreCardCache` 跨轮保留
-- 两阶段落地：**页面阶段**逐行请求、每行返回就写入状态；**卡片阶段**在全部行拿到 ID 后
-  统一补全，补一本就刷新包含它的行
+- 分区与行定义由 `ExploreFeed.sections()` 生成；`Wenku8BookSource.exploreSectionSource` 与 LNR `ExplorePageProvider` 共用实现。
+- 公开年/月榜与首页必须走无会话的 `ExplorePublicSource` / `Wenku8HttpClient`；解析用 `parsePublicCards` / `parseHomeBlocks`。
+- `toplist.php` / `tags.php` 仅在已登录时走本人会话；未登录时 top 行隐藏、分类退化为本地索引标签。
+- 行 URL 在请求前经 `ExploreFeedRow.resolveUrl()` 按当前 `publicBase()` 重新生成，切换中继后立即生效；图片 CDN 仍直连。
+- 进入探索页即自动抓取当前标签页，并补全缺作者/封面的书：全局预算 `EXPLORE_AUTO_FETCH_LIMIT = 20`，连续失败 `EXPLORE_PUBLIC_FAILURE_STREAK = 3` 即停止本轮；已补结果写入 `ExploreCardCache` 跨轮保留。
+- 两阶段落地：页面阶段逐行请求、每行返回即写入状态；卡片阶段在全部行拿到 ID 后统一补全，补一本刷新包含它的行。
+- 所有请求走 `Wenku8HttpClient`；`CatalogRepository.expandAuthor` 只在用户显式点击时调用。
 
-仍然生效的边界：
+标签浏览：官方标签由 `Wenku8DataSource.officialTags()` 用本人会话抓取，`Wenku8Parser.parseTagList` 按 GBK 解码 `t` 参数；本地标签由 `CatalogIndex.tagIndex` 聚合（`tagList()` / `searchTag()`），未登录时是唯一来源。已登录时每行取 `tags.php?t=X` 第 1 页，未登录时用 `tagLookup(tag)` 兜底；单行失败不阻塞其它行。
 
-- 所有请求必须走 `Wenku8HttpClient`（全局限流 + 429 退避 + 重定向复校验），
-- 书源契约里的搜索仍走**本地书目索引**；站内 `search.php` 搜索在搜索页走会话链路。
-  未登录时搜索页自动回落到本地索引（不再弹登录墙），登录后才搜索站内全量（见 §4.5.3 第 2 条）
-- `CatalogRepository.expandAuthor` 仍只在用户显式点击时调用
+### 4.2 探索详情 ≠ 导出向导
 
-### 4.5.1 书源体系（0.14.0 起）
-
-LNR 的书源抽象在 `io.nightfish.lightnovelreader.api`（102 文件），本工程的实现是
-`core/Wenku8BookSource.kt`：
-
-- `Wenku8BookSource` 实现 `WebBookDataSource`，取数一律走 `Wenku8HttpClient` +
-  `Wenku8SessionStore`（用户自己的会话 Cookie），**不沿用上游的 `defaultplugin/wenku8`**
-  ——上游那份硬编码了作者账号 Cookie 且用 Ktor 绕过限流，理由见 `THIRD_PARTY_NOTICES.md`
-- 装配在 `Wenku8Application.bookSource`；探索页/详情页从这里取数
-- 探索提供者 `Wenku8ExplorePageProvider` 同时实现 LNR `ExplorePageProvider` 与本工程的
-  `ExploreSectionSource`；公开榜取数走注入的无会话 `ExplorePublicSource`，
-  **不**复用书源的会话客户端
-- `permits` 压到 2：节奏由 `HttpRateLimiter` 决定，放大并发只会让请求排队
-
-### 4.5.2 标签浏览（0.14.0 起；LNR 分类页）
-
-分类标签页把标签渲染成**多行**（每行一个标签的横向书卡），标签两路合并、官方在前
-（`StudioViewModel.mergedTags`）：
-
-- **官方标签**（登录后）：`tags.php` 首页的标签锚点，由 `Wenku8DataSource.officialTags()`
-  用**用户本人会话**抓取，`Wenku8Parser.parseTagList` 按 GBK 解码 `t` 参数；
-  冷启动已有会话与登录返回（`refreshSession`）时各拉一次，失败静默
-- **本地索引标签**（始终）：已抓 `articleinfo.php` 的「作品Tags」由 `CatalogIndex.tagIndex`
-  聚合（`CatalogRepository.tagList()` / `searchTag()`），未登录时的唯一来源，断网可用
-- 分类页行定义：`ExploreFeed.tagRows(tags)` 去空白、去重、最多 49 行；
-  已登录时每行取 `tags.php?t=X` 第 1 页（`Wenku8DataSource.tagPage`），
-  未登录时用本地索引 `tagLookup(tag)` 兜底；单行失败不阻塞其它行
-- 展开某一行后可按页追加（`ExploreRowPage.hasNext`），并做本地筛选；
-  旧的 `selectTag` 状态只在其它入口复用，不再是探索页的主界面
-
-
-
-### 4.6 探索详情 ≠ 导出向导（0.11.0 起；0.17.0 起导出改为二级页）
-
-「看一眼书」和「导出这本书」是两条**互不相干**的链路，不要互相调用：
+「看一眼书」和「导出这本书」是两条互不相干的链路，不要互相调用。
 
 | | 探索详情（含书架书详情） | 导出向导 |
 | --- | --- | --- |
-| 入口 | 探索页点书 / 书架卡片菜单「查看详情」 | 书架卡片菜单「导出 EPUB」 |
+| 入口 | 探索页点书 / 书架「查看详情」 | 书架卡片菜单「导出 EPUB」 |
 | 数据 | `ExploreDetailRepository`（`articleinfo.php` + 目录页） | `ExportJobManager.parseSource` → `resolveForExport()` |
 | 节奏 | `Wenku8HttpClient.fetchTextInteractive()` | `Mode.BATCH`（默认） |
 | 状态 | `StudioUiState.exploreDetail*` | `StudioUiState.exportStep` + `book` / `index` / `selectedIds` |
@@ -370,305 +261,151 @@ LNR 的书源抽象在 `io.nightfish.lightnovelreader.api`（102 文件），本
 
 硬约束：
 
-- 探索详情**不得**调用 `resolveForExport()`，也**不得**改动 `book` / `index` / `exportStep`
-- 导出向导**不得**在解析前假定有详情数据；解析成功即默认全选并进入选章节
-- 探索详情走 `Wenku8HttpClient.fetchTextInteractive()`，批量路径继续用 `fetchText()`
-- 详情页目录页失败可降级（`ExploreBookDetail.indexError` 非空、`chapters` 为空），
-  不得因此整页报错
-- `HttpRateLimiter.Mode.INTERACTIVE` 只是「允许突刺」，**不降低批量节奏**：
-  6 秒滑动窗口内最多 6 次，超限自动退回 1 秒/请求
+- 探索详情不得调用 `resolveForExport()`，也不得改动 `book` / `index` / `exportStep`。
+- 导出向导不得在解析前假定有详情数据；解析成功即默认全选并进入选章节。
+- 详情页目录页失败可降级（`ExploreBookDetail.indexError` 非空、`chapters` 为空），不得整页报错。
+- `HttpRateLimiter.Mode.INTERACTIVE` 只是允许突刺：120ms 间隔，6 秒滑动窗口最多 6 次，超限自动退回 1 秒/请求；不降低批量节奏。
 
-### 4.6.1 阅读优先（0.17.0 起）
+### 4.3 阅读器：XY reader
 
-信息架构的第一原则：**读者打开应用是为了读，不是为了导出**。为此定下几条硬约束：
-
-1. 底部导航**只有四项**（阅读 / 书架 / 探索 / 设置，0.19.0 起对齐 LNR `MainDestination`）；
-   任何**导出**入口都不得回到一级导航——它只在书架卡片菜单与探索详情里。
-   「阅读」是新增的默认首屏，不属于导出类入口，加它不违反本条的立法意图。
-   新增功能时不要为了“放得下”而给导出一个 tab。
-2. **点书即读**：书架卡片主体点击 = 打开阅读器（本地 EPUB → `XyReaderActivity`，
-   远程书 → `onlineReaderIntent`，并 `markShelfRead`）。详情与导出是卡片「更多」菜单里的条目。
-3. **详情只有一个实现**：书架书与探索书共用 `ExploreDetailScreen` + `ExploreDetailRepository`；
-   不允许再写第二套详情 UI（0.17.0 已删掉 `BookDetailScreen`）。
-4. **导出向导是覆盖层**：`StudioUiState.exportStep != null` 时全屏接管（`StudioUiState.exportStep`
-   为 null 表示不在向导里）；状态迁移集中在纯函数 `ExportWizard`，便于单测。
-5. **导出记录跟着导出走**：独立成页，入口在设置 → 概览与通知栏路由，不占书架页顶部。
-6. 解析逻辑（`ExportJobManager`）与阅读解耦：阅读走 `OnlineReaderActivity` 自己的目录预取与分页源，
-   不经过 `parseSource()` / `resolveForExport()`。
-
-### 4.7 封面加载
-
-自研 `ui/cover/CoverRepository`，**不引入 Coil/Glide**：第三方图片库会自建
-OkHttp 客户端，从而绕过 `Wenku8HttpClient` 的全局 1 秒限流与 429 退避。
-
-- 内存 LruCache + 磁盘 `cacheDir/covers`
-- 下载走共享的无 Cookie 客户端
-- **`CoverImage.targetWidth` 必须是布局实际 dp**（内部乘 density），禁止把 3x 像素值当 dp；
-  按目标宽度与 2048px 长边上限取更小采样，避免 OOM
-- 封面与在线阅读插图走 `INTERACTIVE` 图片请求，导出继续 `BATCH`（1 秒/请求）
-- 瞬时网络/解码错误重试 1 次；`loadBytes` 按规范化 URL 合并并发请求
-- 缩放手势自行实现（`detectTransformGestures`），不引入 panpf
-
-### 4.8 阅读器：XY reader（0.13.0 起）
-
-本地 EPUB 阅读器来自 [TerryYu12/xy-reader](https://github.com/TerryYu12/xy-reader)（MIT），
-代码在 `com/xyreader/`，**保留上游包名**便于日后与上游比对。0.12.0 引入的
-LightNovelReader 阅读器（126 个文件）已在 0.13.0 整体移除。
-
-它是**页面位图**阅读器，不是 Compose 文本排版：`PageSource` 只暴露
-`pageCount` + `renderPage(i): ImageBitmap`；文字小说走 `NovelPageSource`，用
-`StaticLayout` 把段落预分页后把每页画到**透明底 Bitmap** 上，pager 背景直接透出。
+本地阅读器来自 [TerryYu12/xy-reader](https://github.com/TerryYu12/xy-reader)（MIT），代码在 `com/xyreader/`，**保留上游包名**便于比对。它是**页面位图**阅读器：`PageSource` 只暴露 `pageCount` + `renderPage(i): ImageBitmap`；文字小说走 `NovelPageSource`，用 `StaticLayout` 预分页后画到透明底 Bitmap。
 
 三条不能违反的边界：
 
-1. **`com.xyreader` 不得反向依赖 `com.example.hyperreader`**。阅读器只认
-   `com.xyreader.core.ReaderRepository`（8 个成员），实现由
-   `reader/XyReaderBridge.kt` 提供，经 `ReaderGraph.install(...)` 在 `setContent` 前安装。
-2. **EPUB 解析仍走本工程管线**。`ReaderViewModel` 的 `sourceOpener` 由宿主注入
-   `XyEpubPageSourceOpener`（内部调 `EpubReaderRepository` 的 Rust + 回退链），
-   **不要**改回上游的 `NovelTextExtractor.parseEpub`。
-3. **不引入上游的 Room / Coil / WebDAV / GDrive / 书库管理界面**。远程链路已整体删去
-   （`RemoteArchiveSources` / `RemoteGdriveSources` / `HttpRangeChannel` 及其入口）；
-   本工程数据源只有 wenku8。
+1. `com.xyreader` 不得反向依赖 `com.example.hyperreader`。阅读器只认 `com.xyreader.core.ReaderRepository`（8 个成员），实现由 `reader/XyReaderBridge.kt` 提供，经 `ReaderGraph.install(...)` 在 `setContent` 前安装。
+2. EPUB 解析仍走本工程管线。`ReaderViewModel.sourceOpener` 由宿主注入 `XyEpubPageSourceOpener`（内部调 `EpubReaderRepository` 的 Rust + 回退链），不要改回上游 `NovelTextExtractor.parseEpub`。
+3. 不引入上游的 Room / Coil / WebDAV / GDrive / 书库管理界面；远程链路（`RemoteArchiveSources` / `RemoteGdriveSources` / `HttpRangeChannel`）已删除，本工程数据源只有 wenku8 与哔哩轻小说。
 
-数据落点全部在既有 `wenku8_settings` DataStore（**实例唯一**，AGENTS §4.3），键前缀 `xy_reader_`：
-阅读配置 `xy_reader_prefs`（单键 JSON）、书签 `xy_reader_bookmarks`、收藏
-`xy_reader_favorites`、页进度 `xy_reader_page_<bookId>`。
+进度口径：上游是「页 / 总页数」，本工程 `ReadingProgress` 是「章 + 段」，两者不换算（分页依赖字号与边距）。页进度单独存并作为续读唯一依据，同时刷书架 `recordRead`。
 
-进度口径：上游是「页 / 总页数」，本工程 `ReadingProgress` 是「章 + 段」，两者**不换算**
-（分页依赖字号与边距）。页进度单独存并作为续读唯一依据，同时刷书架 `recordRead`。
+在线阅读（`OnlineReaderActivity`）走同一套 xy-reader：`OnlinePageSource` 按章抓取后用同一套 `StaticLayout` 分页，并以 `growable = true` + `loadMore` 在接近末尾时追加章节。在线页进度必须同时保存页轴起始章与当前章；恢复时先按起始章重建页轴再应用页码。旧 `ReadingProgress` 只用于第一次迁移时选择起始章，不做页↔章换算。在线正文插图经 `CoverRepository.loadBytes` 下载，仍走共享 `Wenku8HttpClient` 限流链路。
 
-在线阅读（OnlineReaderActivity）已完成 0.14.0 step 3/3，走 xy-reader：
-OnlinePageSource 按章抓取后，用与本地 EPUB 完全同一套 StaticLayout 分页生成位图页，
-并以 growable = true + loadMore 在接近末尾时追加章节。Activity 先在 IO 协程预取目录，
-再安装 OnlineReaderRepository 并把 OnlinePageSourceOpener 注入 xy-reader 的 ReaderScreen。
-在线页进度保存在 xy_reader_online_progress_<bookId>，必须同时保存页轴起始章与当前章，
-恢复时先按起始章重建页轴再应用页码；旧 ReadingProgress 只用于第一次迁移时选择起始章，
-不做页↔章换算。在线正文插图经 CoverRepository.loadBytes 下载，仍走共享 Wenku8HttpClient
-限流链路。旧 reader/ReaderScreen.kt（ReaderScreenCore）、ReaderActions 接口与
-ReaderImage/RemoteImage/FlatBlocks 已无调用点，于 0.19.0-alpha02 整体移除；
-同文件里的 ReaderUiState 与 controlsShown/resolveBack/withPanel 三个纯函数**保留**
-（CoreSmokeTest 直接测试，是阅读交互回归基线），现落在 reader/ReaderUiState.kt。
+旧 `reader/ReaderScreen.kt`（ReaderScreenCore）、`ReaderActions`、`ReaderImage` / `RemoteImage` / `FlatBlocks` 已移除。同文件的 `ReaderUiState` 与 `controlsShown` / `resolveBack` / `withPanel` 三个纯函数**保留**（`CoreSmokeTest` 直接测试），现在 `reader/ReaderUiState.kt`。
 
-MiuiX 化对照（上游全是 material3，本项目禁止 material，有守卫单测）：
-`Text/Icon/IconButton/Button/Slider/Switch/Surface/Card/RadioButton/CircularProgressIndicator`
-签名基本兼容，只换 import；`TextButton` 改收 `text: String`；`ModalBottomSheet` →
-`overlay.OverlayBottomSheet(show = true, onDismissRequest = ...)`；
-`MaterialTheme.colorScheme` → `MiuixTheme.colorScheme`（无 `surfaceContainerLow`，用
-`surfaceContainerHigh`；`onSurfaceVariant` → `onSurfaceVariantSummary`）；
-`MaterialTheme.typography` → `MiuixTheme.textStyles`；图标用 `MiuixIcons`（本项目已有的
-`Back` / `ListView` / `Tune` / `ChevronBackward` / `ChevronForward`）或
-`ImageVector.vectorResource(R.drawable.*_24px)`；无 `FilterChip`，用 `ReaderScreen.kt`
-末尾的本地同名实现。
+MiuiX 化对照（上游全是 material3，本项目禁止 material）：`Text/Icon/IconButton/Button/Slider/Switch/Surface/Card/RadioButton/CircularProgressIndicator` 签名基本兼容，只换 import；`TextButton` 改收 `text: String`；`ModalBottomSheet` → `overlay.OverlayBottomSheet(show = true, onDismissRequest = ...)`；`MaterialTheme.colorScheme` → `MiuixTheme.colorScheme`（无 `surfaceContainerLow`，用 `surfaceContainerHigh`；`onSurfaceVariant` → `onSurfaceVariantSummary`）；`MaterialTheme.typography` → `MiuixTheme.textStyles`；图标用 `MiuixIcons.Symbol` + `rememberSymbolPainter(...)` 或 `ImageVector.vectorResource(R.drawable.*_24px)`；无 `FilterChip`，用 `ReaderScreen.kt` 末尾的本地同名实现。
 
-刘海 / 水滴挖孔适配：两个阅读器 Activity 都调用
-`reader/ReaderWindow.kt` 的 `applyReaderWindowInsets()`（edge-to-edge +
-`LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`），否则竖屏刘海会被系统缩成黑边。
-窗口铺满后，正文用 `WindowInsets.displayCutout` 缩进，工具栏 / 目录 / Snackbar 用
-`WindowInsets.safeDrawing` 的对应边；**不要**再退回只读 `statusBars`（状态栏隐藏后
-inset 为 0，挖孔仍会压字）。
+刘海/挖孔：两个阅读器 Activity 都调用 `reader/ReaderWindow.kt` 的 `applyReaderWindowInsets()`（edge-to-edge + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`）。正文用 `WindowInsets.displayCutout` 缩进，工具栏/目录/Snackbar 用 `WindowInsets.safeDrawing`；不要退回只读 `statusBars`。
 
-### 4.9 双 EPUB 导出引擎（0.14.0 起）
+### 4.4 EPUB 导出引擎与 Rust 快路径
 
-`settings/SettingsModels.kt` 的 `EpubEngine` 枚举有两个引擎，产出同样的 EPUB 3.3
-结构、统一实现 `epub/EpubPackager`，由 `ExportJobManager` 的引擎注册表按配置选择：
+`EpubEngine` 有两个引擎，产出同样的 EPUB 3.3 结构，统一实现 `epub/EpubPackager`，由 `ExportJobManager` 按配置选择：
 
-- `CLASSIC`：自研 `epub/EpubBuilder`，保留已 sanitize 的行内强调标签，默认。
-  编排之外拆成 `EpubChapterResolver`（归一化）、`EpubPackageBuilder`（manifest/spine）、
-  `EpubDocumentWriter`（OPF/nav/NCX/XHTML/CSS 纯字符串）、`EpubArchiveWriter`（ZIP）。
-  失败时必须清理 `*.tmp`，不得留下半截成品。
-- `POTATO`：LightNovelReader 的 `:epub` 模块（`io.nightfish.potatoepub`，Apache-2.0，源码整体 vendored 进仓库），正文按段落纯文本写入
+- `CLASSIC`：自研 `epub/EpubBuilder`，保留已 sanitize 的行内强调标签，默认。编排拆成 `EpubChapterResolver`、`EpubPackageBuilder`、`EpubDocumentWriter`、`EpubArchiveWriter`。失败时必须清理 `*.tmp`，不得留下半截成品。
+- `POTATO`：LNR 的 `:epub` 模块（`io.nightfish.potatoepub`，Apache-2.0，源码 vendored），正文按段落纯文本写入。
 
-切换入口：设置页「EPUB 导出引擎」（`SettingsRepository.EXPORT_ENGINE`）。
-探索详情页有**两个导出小按钮**（`StudioViewModel.exportExploreDetail(engine)`），
-各对应一个引擎，**不受全局设置影响**；其它导出路径走全局配置。
+切换入口：设置页「EPUB 导出引擎」（`SettingsRepository.EXPORT_ENGINE`）。探索详情页有两个导出小按钮（`StudioViewModel.exportExploreDetail(engine)`），各对应一个引擎，不受全局设置影响。
 
-### 4.10 Rust 解析快路径（`rust/epub-core`）
+Rust 快路径：`EpubReaderRepository.parseArchive` 优先走 `EpubNative.parse(path, stripCjkGaps)` → `libepub_core.so`；任何一步失败（so 缺失、结构解析失败、JSON 失败、超限）都回退 `parseArchiveLegacy`（zip + Jsoup）。
 
-`EpubReaderRepository.parseArchive` 优先走 JNI 快路径（`EpubNative.parse(path, stripCjkGaps)` →
-`libepub_core.so`），失败任何一步（so 缺失、结构解析失败、JSON 失败、超限）都回退
-`parseArchiveLegacy`（zip + Jsoup）。约束：
+- Rust 完成结构解析（container/OPF/nav/NCX + 章节 HTML）与 HTML → 内容块（`blocks.rs`，scraper/html5ever），语义与 Kotlin Jsoup `parseBlocks` 逐点对齐（容器递归、图片路径归一化、CJK 空格开关）。
+- native JSON 的章节字段是 `blocks`（`paragraph` / `image` / `heading`）；旧 so 或测试夹具仍可只给 `html`，Kotlin 回退 Jsoup 解析。
+- native 是加速路径，不是单点依赖；改 Rust 时必须保留 legacy 回退。
+- `so` 不入库：CI 用 `cargo-ndk` 产出到 `android/app/src/main/jniLibs/`（gitignore）。Rust 依赖 `zip` / `serde` / `serde_json` / `jni` / `scraper`，均为纯 Rust。
+- Rust 测试在 CI 跑（`working-directory: rust` 的 `cargo test`）；改 `rust/` 同样要过 CI。
 
-- Rust 完成 **结构解析**（container/OPF/nav/NCX + 读出章节 HTML）与
-  **HTML → 内容块**（`blocks.rs`，scraper/html5ever），语义与 Kotlin Jsoup
-  `parseBlocks` 的 legacy 路径逐点对齐（容器递归、图片路径归一化、CJK 空格开关）
-- native JSON 的章节字段是 `blocks`（`paragraph` / `image` / `heading`）；旧 so 或
-  测试夹具仍可只给 `html`，Kotlin 会回退 Jsoup 解析，升级期间不会读不了书
-- native 是**加速路径，不是单点依赖**，改 Rust 时必须保留 legacy 回退
-- `so` 不入库：CI 用 `cargo-ndk` 在构建期产出到 `android/app/src/main/jniLibs/`
-  （已 gitignore）；Rust 依赖 `zip`/`serde`/`jni`/`scraper`，均为纯 Rust（无 C 依赖）
-- Rust 测试在 CI 跑（`working-directory: rust` 的 `cargo test`），改动 `rust/` 时同样要过 CI
+### 4.5 封面与插图
 
-### 4.11 第三方中继（0.16.0 起，仅公开页）
+自研 `ui/cover/CoverRepository`，**不引入 Coil/Glide**：第三方图片库会自建 OkHttp 客户端，绕过全局 1 秒限流与 429 退避。
 
-用户可为「免登录公开页」链路自选**第三方中继**（设置 → 概览 →「第三方中继（仅公开页）」）。
-起因是源站对部分网络返回 Cloudflare 403 直连不通；中继只是**换传输路径**，
-不改变端点集合、限流与 429 退避，也**不允许任何形式的登录规避**。
+- 内存 LruCache + 磁盘 `cacheDir/covers`；下载走共享的无 Cookie 客户端。
+- `CoverImage.targetWidth` 必须是布局实际 dp（内部乘 density），禁止把 3x 像素值当 dp；按目标宽度与 2048px 长边上限取更小采样，避免 OOM。
+- 封面与在线阅读插图走 `INTERACTIVE` 图片请求，导出继续 `BATCH`（1 秒/请求）。
+- 瞬时网络/解码错误重试 1 次；`loadBytes` 按规范化 URL 合并并发请求。
+- 缩放手势自行实现（`detectTransformGestures`），不引入 panpf。
 
-实现全在 `core/Wenku8Endpoint.kt`（单例路由状态），硬约束五条：
+### 4.6 书架、统计与阅读首页
 
-1. **端点必须用户填写，禁止内置猜测值**。MewX 官方 App 的中继地址从未公开
-   （1.x 已移除相关常量，`wenku8.mewx.org` 只是其前端页），只接受 `https://域名[:端口]`；
-   拒绝 http、IP 字面量（含内网）、明文凭据、wenku8 自身域名。默认关闭。
-2. **只作用于公开端点**：`Wenku8Urls` 里`articleInfo` / `index` / `sugoi` / `booklist` /
-   `authorArticle` 走 `publicBase()`；`search.php` / `toplist.php` / `tags.php` / `login.php`
-   与「来源地址」`book()` **永远直连**。
-3. **Cookie 不出wenku8**：`Wenku8Url.carriesSession` 是唯一判据，
-   `Wenku8SessionStore.cookieJar()` 的存取两侧都用它过滤；中继永远收不到
-   `jieqiUserInfo` / `PHPSESSID`。
-4. **URL 双向变换**：解析出口`Wenku8Endpoint.restoreToDirect` 把中继 URL 还原成wenku8 原域
-   （书架、EPUB 内链、再次抓取都不得指向第三方）；真正下载前用 `toRelayUrl` 改写，
-   封面缓存键保持直连 URL。粘贴来源网址也先还原再 `assertAllowed`。
-   `toRelayUrl` 只改写**入口域**且**路径在白名单内**的 URL：图片 CDN 一律直连
-   （Worker 的 `ALLOWED` 里没有图片路径，改写过去只会拿到 404 `not relayable`）。
-5. **白名单不放宽**：`Wenku8Url.isAllowedHost` 只在「开关开且端点合法」时额外放行中继 host，
-   内网拦截、重定向复校验、scheme 与凭据校验一律不变。
+- 书架支持分组、排序、更新检查、批量操作；模型与规则在 `ui/BookshelfGroups.kt`、`ui/BookshelfSort.kt`、`data/BookshelfRepository.kt`。新增排序/分组必须补对应单测。
+- 书架标签规范化只在 `model/ShelfTags.kt`；界面不得自行去重/裁剪。
+- 阅读首页（`ui/ReadingHomeScreen.kt`）展示继续阅读、目标与热力图；统计派生逻辑在 `data/ReadingStatsDerived.kt`，不要在 UI 里重算。
+- 阅读统计只在前后台区间累计，单次 30 分钟封顶；热力图、连续天数、目标都从同一份统计快照派生。
+- 书签中心（`reader/BookmarkCenterRepository.kt` + `ui/BookmarkCenterScreen.kt`）跨书聚合书签；章节搜索与卷展开在 `ui/ChapterPreview.kt` / `ChapterVolumes.kt`。
 
-设置流由 `Wenku8Application.onCreate` 监听（`relay_base` + `relay_enabled` + `direct_entry`）后应用；
-关开关时自动清空端点。回归见单测 `RelayEndpointTest` 与 `ImageUrlTest`。
+### 4.7 设置、配置迁移与更新
 
-### 4.12 设置页信息架构（0.18.0，对齐 Kazumi）
+设置索引页采用「分类 + 分组」结构（对齐 Kazumi）：
 
-设置索引页采用「分类 + 分组」结构（Kazumi 的 `_SettingsCategory` / `_SettingsGroup`）：
+- 分类枚举在 `ui/SettingsScreen.kt` 的 `SettingsCategory`，每个分类对应一个 `SettingsSection` 二级页；`SETTINGS_GROUPS` 决定索引页分组标题。
+- 宽屏常驻左侧 rail（`SettingsRail`），窄屏用 `OverlayBottomSheet` 抽屉。
+- 编辑型设置用 Sheet 轻量编辑；长内容（阅读器、外观）走二级页。网络分区里「直连入口」只决定第一次请求打哪个镜像。
+- 新增分类必须在 `SettingsSection` 加枚举 + 更新 `CoreSmokeTest.settingsSectionsCoverEveryCategory` 的计数，否则测试会卡住遗漏。
+- 配置导入导出在 `settings/ConfigTransfer.kt` / `BackupTransfer.kt`，必须保持旧配置可读；不要写一次性迁移代码。
+- 应用更新（设置 → 关于 → 应用更新）有两个通道（`UpdateChannel`）：
+  - 正式版：GitHub Releases API，选严格高于当前版本的 Release，APK 走 `gh-proxy.org`。
+  - CI：读取 `releases/tags/ci-latest`，固定下载 `https://v4.gh-proxy.org/https://github.com/Gan332/app-wenku8-epub/releases/download/ci-latest/app-release.apk`；同版本允许下载，但安装包仍校验包名与版本不低。
+  - 用发布说明里的 `app-release.apk` SHA-256 与已安装 APK 比对：相同即视为最新；下载后再用同一哈希校验完整性（`parseApkSha256`）。
+  - 更新链路不使用 `Wenku8HttpClient`，不携带任何书源会话；下载 URL 只接受 `gh-proxy.org` / `v4.gh-proxy.org` 前缀，内嵌地址必须是本仓库的 Release 下载路径。
+- 通知路由在 `ui/NotificationRoute.kt`；导出进度通知点击后进入导出记录，阅读通知进入对应阅读器。
 
-- 分类枚举在 `ui/SettingsScreen.kt` 的 `SettingsCategory`，每个分类对应一个
-  `SettingsSection` 二级页；`SETTINGS_GROUPS` 决定索引页的分组标题；
-- 分类侧栏：宽屏常驻左侧 rail（`SettingsRail`），窄屏用 `OverlayBottomSheet` 抽屉；
-- **编辑型设置用Sheet 轻量编辑**（如 EPUB 导出引擎）；长内容（阅读器、外观）仍走二级页；
-  网络分区里「直连入口」是两项选择（`.net` / `.cc`），单一职责：决定第一次请求打哪个镜像；
-- 新增分类必须在 `SettingsSection` 加枚举 + 在 `CoreSmokeTest.settingsSectionsCoverEveryCategory`
-  更新计数（该测试会卡住遗漏）。
+### 4.8 书源：Wenku8 与哔哩轻小说
 
-### 4.13 自建 Cloudflare Worker 中继（0.18.0）
+`BookSource` 有两个取值，设置 → 阅读 → 书源切换：
 
-`relay/worker.js` 是完整可部署的中继实现，用**用户自己的** Cloudflare 账号部署
-（`wrangler deploy`，说明见 `relay/README.md`），App 在「设置 → 网络」填端点。
+- `WENKU8`（默认）：`Wenku8BookSource` 实现 LNR `WebBookDataSource`，取数走 `Wenku8HttpClient` + `Wenku8SessionStore`。不沿用上游 `defaultplugin/wenku8`（那份硬编码作者账号 Cookie 且用 Ktor 绕过限流，理由见 `THIRD_PARTY_NOTICES.md`）。
+- `Wenku8ExplorePageProvider` 同时实现 LNR `ExplorePageProvider` 与本工程 `ExploreSectionSource`；公开榜走注入的无会话 `ExplorePublicSource`，不复用书源会话客户端。
+- `permits` 压到 2：节奏由 `HttpRateLimiter` 决定，放大并发只会让请求排队。
+- `BILINOVEL`：`BilinovelBookSource` / `BilinovelExploreSource` / `BilinovelSearchProvider` 三轨装配，共用 `bilinovelHttp`。入口 `w.linovelib.com`；详情 `/novel/{id}.html`，目录 `/novel/{id}/catalog`，章节 `/novel/{id}/{chapterId}.html`（`_2.html` 由 `url_next` 判定续页）。全部公开，无登录墙。
 
-硬约束（Worker 与 App 两侧都写死，并由契约测试锁定）：
+哔哩轻小说硬约束：
 
-1. **只代理匿名白名单端点**：`articleinfo.php`、`authorarticle.php`、目录页、
-   `/zt/sugoi/`、`/zt/booklist/`；
-2. **拒绝登录墙内接口**：`login.php`、`search.php`、`toplist.php`、`tags.php`、
-   `articlelist.php`、`/api/*`；App 侧先由 `Wenku8Endpoint.isRelayablePath` 拒绝，
-   Worker 侧再用 `DENIED` 兜底；
-3. **不转发 Cookie / Authorization**，不记录访问日志，不透传客户端 IP；
-4. 保留上游 GBK 原始字节（不解码/重编码），5 分钟缓存 + 每 IP 每分钟 60 次令牌桶限流；
-5. Worker 与 App 的路径白名单是**同一份契约**，改一边必须改另一边，否则
-   `RelayEndpointTest.relayPathContractMatchesWorkerAllowList` 会失败。
+- id 编码：原始数字 id 加 `BilinovelIds.OFFSET = 2_000_000_000L`；`BilinovelIds.isBilinovel` 是阅读器、更新检查、缓存与书架来源判断的唯一依据；`BookshelfEntry.source` 记 `BILINOVEL`。
+- 搜索验证码：`/search.html` 首次返回图片验证（`search_challenge`），用户手动输入 4 位验证码后由 `BilinovelSearchProvider.verify` POST；**禁止自动识别/绕过**。通过后站点给 30 分钟免验证窗口，Cookie 由 `AndroidCookieJar` 桥接 `CookieManager`。
+- 正文：静态 HTML 解析（`#acontent`），不做浏览器自动化；按 `url_next` 逐页聚合（上限 30 页），防御性检查 Cloudflare 挑战。linovelib 是明文 `<p>`，不需要字体解密映射；仍保留「加载失败」占位符清理。
+- 探索：首页 `/top.html` 六个推荐块，全部 `/top/{kind}/{page}.html` 六类榜单，分类 `/wenku/` 的 `jsTag` 标签；全部匿名公开页。
+- 不支持的路径：导出（`ExportJobManager` 仍只解析 wenku8 URL）、按作者聚合、第三方中继。这些入口给出明确提示，不静默失败。
+- 切换书源会重建探索页骨架并重新取数；搜索页验证码状态同时清空。
 
-不得内置或推荐任何第三方中继端点（包括上游作者的）：它是可选路径，不是默认路径。
+### 4.9 自建 Worker 中继
 
-### 4.14 哔哩轻小说书源（0.19.0 起）
+`relay/worker.js` 是完整可部署的中继，用**用户自己的** Cloudflare 账号部署（`wrangler deploy`，见 `relay/README.md`），App 在「设置 → 网络」填端点。
 
-第二个正式书源（站点名「哔哩轻小说」，`linovelib.com` / `bilinovel.net`）。它**不是**
-wenku8 镜像，不参与入口轮换，也不携带 wenku8 会话 Cookie。
+端点必须由用户填写，**禁止内置猜测值**。MewX 官方 App 的中继地址从未公开（1.x 已移除相关常量，`wenku8.mewx.org` 只是其前端页）。
 
-- **取数入口**：`w.linovelib.com`（`www.bilinovel.com` 在部分网络不可达）。详情
-  `/novel/{id}.html`、目录 `/novel/{id}/catalog`、章节 `/novel/{id}/{chapterId}.html`
-  （分页 `_2.html`，由 `url_next` 判定同章续页）；全部公开，无登录墙。
-- **双轨装配**：`BilinovelBookSource` 实现 LNR `WebBookDataSource`，
-  `BilinovelExploreSource` 实现本工程 `ExploreSectionSource`，`BilinovelSearchProvider`
-  实现 `SearchProvider`；三者都在 `Wenku8Application` 里装配，共用 `bilinovelHttp`。
-- **id 编码**：原始数字 id 加 `BilinovelIds.OFFSET = 2_000_000_000L`，避免与 wenku8
-  书 id 撞车。`BilinovelIds.isBilinovel` 是阅读器、更新检查、缓存与书架来源判断的
-  唯一依据；`BookshelfEntry.source` 同步记 `BILINOVEL`。
-- **搜索验证码**：`/search.html` 首次访问返回图片验证（`search_challenge`），
-  用户手动输入 4 位验证码后由 `BilinovelSearchProvider.verify` POST 提交；
-  **禁止任何自动识别/绕过**。通过后站点给 30 分钟免验证窗口，Cookie 由
-  `AndroidCookieJar` 桥接 `CookieManager`。
-- **正文**：静态 HTML 解析（`#acontent`），不做浏览器自动化；正文按 `url_next`
-  逐页聚合（上限 30 页），防御性检查 Cloudflare 挑战。linovelib 正文是明文 `<p>`，
-  不需要 novelpackager 的字体解密映射；仍保留「加载失败」占位符清理。
-- **探索**：首页取 `/top.html` 六个推荐块，全部取 `/top/{kind}/{page}.html` 六类榜单，
-  分类取 `/wenku/` 的 `jsTag` 标签；全部匿名公开页，不依赖会话。
-- **不支持的路径**：导出（`ExportJobManager` 仍只解析 wenku8 URL）、按作者聚合、
-  第三方中继（中继白名单只含 wenku8 公开端点）。这些入口会给出明确提示，
-  不静默失败。
-- **书源切换**：设置 → 阅读 → 书源（`BookSource.WENKU8 / BILINOVEL`）。切换会重建
-  探索页骨架并重新取数；搜索页验证码状态同时清空。
+硬约束（Worker 与 App 两侧写死，契约测试锁定）：
 
-### 4.15 应用更新通道（0.19.0 起）
+1. 只代理匿名白名单端点：`articleinfo.php`、`authorarticle.php`、目录页、`/zt/sugoi/`、`/zt/booklist/`。
+2. 拒绝登录墙内接口：`login.php`、`search.php`、`toplist.php`、`tags.php`、`articlelist.php`、`/api/*`。App 侧先由 `Wenku8Endpoint.isRelayablePath` 拒绝，Worker 侧用 `DENIED` 兜底。
+3. 不转发 Cookie / Authorization，不记录访问日志，不透传客户端 IP。
+4. 保留上游 GBK 原始字节（不解码/重编码）；5 分钟缓存 + 每 IP 每分钟 60 次令牌桶限流。
+5. Worker 与 App 的路径白名单是同一份契约，改一边必须改另一边。
 
-设置 → 关于 → 应用更新可在**正式版**与 **CI 构建**之间切换（`UpdateChannel`）：
-
-- 正式版：GitHub Releases API，选严格高于当前版本的 Release，APK 走 `gh-proxy.org`。
-- CI：读取 `releases/tags/ci-latest`，固定下载
-  `https://v4.gh-proxy.org/https://github.com/Gan332/app-wenku8-epub/releases/download/ci-latest/app-release.apk`；
-  同版本也允许下载（CI 只是同一版本的后续提交），但安装包仍校验包名与版本不低。
-  用发布说明里的 `app-release.apk` SHA-256 与已安装 APK 比对：相同即视为已是最新；
-  下载后再用同一哈希校验完整性（`parseApkSha256`），避免同版本 CI 包被反复当成更新。
-- 更新链路不使用 `Wenku8HttpClient`，不携带任何书源会话；下载 URL 只接受
-  `gh-proxy.org` / `v4.gh-proxy.org` 前缀且内嵌地址必须是本仓库的 Release 下载路径。
+不得内置或推荐任何第三方中继端点（包括上游作者的）；它只是可选路径，不是默认路径。
 
 ## 5. 构建与验证
 
-### 5.1 Web 版（Node，改动 `src/` / `public/` / `server.js` 时）
+### 5.1 Android：只在 CI 构建
 
-```powershell
-npm ci            # Node >= 20
-npm run verify    # = npm run check && npm test && npm run smoke:epub
-npm start         # 或 npm run dev（--watch），http://127.0.0.1:3210
-```
+本项目**不在本地执行 Gradle 构建**，所有 Android 编译和测试通过 GitHub Actions 完成。主工作流 `.github/workflows/android-apk.yml`：
 
-- 单个测试文件：`node --test test/parsers.test.js`；`npm test` 强制 `--test-concurrency=1`
-- `npm run test:live` 会访问真实 wenku8 源站，只在需要验证源站时运行
-- 仓库**没有** ESLint / Prettier / tsc 等校验：`npm run check` 只是 `node --check` 语法检查
+- 推送到 `main`（含 PR）：Rust `cargo test` + Kotlin 单元测试 + debug APK + 有签名 Secrets 时的 release APK + 上传 Artifact。
+- 推送 `v*` 标签：额外附加 APK 到 Release。
+- CI 安装 `platforms;android-37.2`、`build-tools;37.0.0`、`ndk;27.2.12479018`，用 `cargo-ndk` 生成 `libepub_core.so`。
+- `gradle-wrapper.properties` 与 workflow 里 `gradle/actions/setup-gradle` 的 `gradle-version` **两处必须一致**（当前 `9.9.2`），只改一处会在 `com.android.internal.version-check` 挂掉。
 
-### 5.2 不要在本地编译 Android
+其它门禁按路径分工：
 
-本项目 **不在本地执行 Gradle 构建**，所有 Android 编译和测试通过 GitHub Actions 完成。
+| 工作流 | 触发/职责 |
+| --- | --- |
+| `actionlint.yml` | workflow 文件变动时校验 YAML |
+| `dependency-review.yml` | PR 中拦截高危漏洞依赖 |
+| `dependabot-auto-merge.yml` | Dependabot 自动合并（§5.4） |
+| `pr-labeler.yml` / `release-drafter.yml` | PR 标签、Release 草稿 |
 
-工作流：`.github/workflows/android-apk.yml`
+### 5.2 单元测试
 
-- 推送到 `main`（含 PR）：Rust 测试（`cargo test`）+ Kotlin 单元测试 + debug APK + 有签名 Secrets 时的 release APK + 上传 Artifact
-- 推送 `v*` 标签：额外附加 APK 到 Release
+测试位于 `android/app/src/test/java/com/example/hyperreader/`，覆盖 URL 白名单、书籍 ID、目录/插图/元数据解析、搜索识别、探索 URL、阅读统计序列化、EPUB 回读、哔哩轻小说解析、书架标签、阅读会话等。新增解析逻辑必须同时新增测试夹具。
 
-其它门禁工作流按路径分工，避免改文档或网页也跑 Android 构建：
+改动以下区域时，至少跑对应守卫（CI 会跑全量）：
 
-- `web-verify.yml`：`src/`、`public/`、`test/`、`relay/`、`scripts/**/*.js`、`server.js`
-  或 npm 清单变动时执行 `npm ci && npm run verify`
-- `actionlint.yml`：workflow 文件变动时校验 YAML
-- `dependency-review.yml`：PR 中拦截高危漏洞依赖
-- `dependabot-auto-merge.yml`：Dependabot 自动合并，见 §5.6
+- UI 令牌 / 动效 / 页面外框：`DesignTokenTest`、`MotionLogicTest`、`PageChromeTest`。
+- 网络协议 / 图片 / 中继：`NetProtocolsTest`、`ClientParityTest`、`ImageUrlTest`、`RelayEndpointTest`。
+- 探索 / 详情 / 导出：`ExploreFeedTest`、`ExploreStateTest`、`ExportWizardTest`、`ExportPipelineTest`。
+- 阅读器：`CoreSmokeTest`、`OnlineReaderTest`、`LnrOnlineReadingSourceTest`、`StartPositionTest`。
+- 书架与统计：`ShelfTagsTest`、`ReadingSessionTest`、`ReadingStatsDerivedTest`。
 
-### 5.3 提交后必须跟踪 CI
+### 5.3 Release 签名与 R8
 
-推送后用 `gh` 跟踪，失败时读取失败日志并修复：
-
-```powershell
-& 'D:\SW\gh\gh.exe' run list --repo Gan332/app-wenku8-epub --workflow android-apk.yml --limit 3 --json databaseId,status,conclusion,headSha,url
-& 'D:\SW\gh\gh.exe' run watch <runId> --repo Gan332/app-wenku8-epub --exit-status
-& 'D:\SW\gh\gh.exe' run view <runId> --repo Gan332/app-wenku8-epub --log-failed
-```
-
-失败修复流程：
-
-1. 读 `--log-failed`
-2. 只修复日志中的确切错误
-3. 本地 `git commit`
-4. 用 Git Database API 推送
-5. 重新跟踪新的 run
-6. 直到 `conclusion == "success"`
-
-### 5.4 单元测试
-
-测试位于 `android/app/src/test/java/com/example/hyperreader/`，覆盖：
-
-- URL 白名单和书籍 ID 规范化
-- 目录、插图标记、书籍元数据和字数解析
-- 搜索结果与登录页识别
-- 探索 URL 和阅读统计序列化
-- EPUB mimetype、OPF 与阅读器回读
-- 哔哩轻小说详情/目录/正文解析与 id 编码（`BilinovelParserTest`）
-- 书架标签规范化、筛选与批量添加（`ShelfTagsTest`）
-- 阅读会话保留上限、旧 JSON 兼容与序列化往返（`ReadingSessionTest`）
-
-新增解析逻辑时，必须同时新增测试夹具。
-
-### 5.5 Release 签名与 R8（0.9.0 起）
-
-release 变体开启 `isMinifyEnabled` + `isShrinkResources`，签名配置**全部来自环境变量**，
-密钥与口令**绝不进入版本库**。CI 需要的 4 个仓库 Secret：
+release 变体开启 `isMinifyEnabled` + `isShrinkResources`，签名配置全部来自环境变量，密钥与口令**绝不进入版本库**。CI 需要 4 个仓库 Secret：
 
 | Secret | 内容 |
 | --- | --- |
@@ -677,51 +414,36 @@ release 变体开启 `isMinifyEnabled` + `isShrinkResources`，签名配置**全
 | `HYPERREADER_KEY_ALIAS` | 密钥别名 |
 | `HYPERREADER_KEY_PASSWORD` | 密钥口令 |
 
-未配置时 CI 会在脚本内**跳过** release 构建（打印 notice 后 `exit 0`），
-**不回退到 debug 签名**，避免产出「看起来正常」的假包。
+未配置时 CI 在脚本内跳过 release 构建（打印 notice 后 `exit 0`），不回退到 debug 签名。注意 Secret 与 env 变量名不同：workflow 把 `HYPERREADER_KEYSTORE`（base64）解码到临时文件后，以 `HYPERREADER_KEYSTORE=<文件路径>` 传给 Gradle；`build.gradle.kts` 读的是文件路径。
 
-注意 Secret 与 env 变量名不同：Secret `HYPERREADER_KEYSTORE` 是 base64 内容，workflow 把它
-解码到临时文件后，以 `HYPERREADER_KEYSTORE=<文件路径>`（另有 `HYPERREADER_KEYSTORE_B64`）传给
-Gradle；`build.gradle.kts` 读的是**文件路径**，不是 base64。
+两个坑：
 
-两个必须知道的坑：
+1. 不要在 step 级 `if:` 里用 `secrets` 上下文——会导致 workflow 校验失败、run 没有任何 job（`total_count = 0`）。判断放在 `run:` 脚本里。
+2. AGP 9.x 默认 ProGuard 文件名是 `proguard-android-optimize.txt`；旧的 `proguard-optimize.txt` 会在配置期报 `Supplied proguard configuration file name is unsupported`。
 
-1. **不要在 step 级 `if:` 里用 `secrets` 上下文** —— 会导致整个 workflow 校验失败、
-   run 没有任何 job（total_count = 0）、`run view --log` 报 `log not found`。
-   判断要放在 `run:` 脚本里做。
-2. **AGP 9.x 的默认 ProGuard 文件名是 `proguard-android-optimize.txt`**，
-   旧的 `proguard-optimize.txt` 会在**配置期**直接报
-   `Supplied proguard configuration file name is unsupported`。
+**R8 只能在运行期证伪**：`assembleRelease` 通过不代表包能用。被裁掉的 `@Serializable` 生成器、反射读取的 DTO、Jsoup 反射都会编译期无感、运行期崩。改 `proguard-rules.pro` 或引新库后，release APK 必须真机冒烟。
 
-**R8 只能在运行期证伪**：`assembleRelease` 通过不代表包能用。被裁掉的
-`@Serializable` 生成器、反射读取的 DTO、JSoup 反射都会编译期无感、运行期崩。
-改了 `proguard-rules.pro` 或引了新库之后，**release APK 必须真机冒烟**。
+### 5.4 依赖更新（Dependabot）
 
-### 5.6 依赖更新（Dependabot）
+- `.github/dependabot.yml` 每周一 06:00（Asia/Shanghai）检查 `github-actions`、`gradle`（`/android`）、`cargo`（`/rust`）。minor + patch 按生态分组；major 单独开 PR。
+- `dependabot-auto-merge.yml` 在 `pull_request_target` 下只调用 `gh` 与 `dependabot/fetch-metadata`（不 checkout、不执行 PR 代码）。先等该 PR head SHA 的 `dependency-review.yml` 通过，再按生态等对应 CI：github_actions → `actionlint.yml`，gradle/cargo → `android-apk.yml`；全部成功后 `gh pr merge --squash`。major 只打标签不合并；`do-not-merge` 可跳过。
+- 不要给 `main` 加要求 PR 的 branch protection：仓库走 Git Database API 直接更新 ref，保护规则会挡推送。
+- Dependabot PR 拿不到签名 Secrets，release 构建按既有逻辑跳过；Rust/Kotlin 测试与 debug APK 仍完整运行。
+- 自动合并会让远端 `main` 前进；合并后先 `git fetch` 查看远端改过的文件，下一次 API 推送前把 `LOCAL_BASE` 换成与远端内容等价的新本地基准，避免用旧版本覆盖刚升级的依赖。
 
-- `.github/dependabot.yml` 每周一 06:00（Asia/Shanghai）检查四个生态：
-  `github-actions`、`gradle`（`/android`）、`npm`（`/`）、`cargo`（`/rust`）。
-  minor + patch 按生态分组以减少 PR/CI 次数；major 不分组，单独开 PR。
-- `.github/workflows/dependabot-auto-merge.yml` 是自动合并 bot：
-  `pull_request_target` 下只调用 `gh` 与 `dependabot/fetch-metadata`（**不 checkout、
-  不执行 PR 里的代码**）。它先等该 PR head SHA 的 `dependency-review.yml` 通过，
-  再按生态等待对应 CI：npm → `web-verify.yml`、github_actions → `actionlint.yml`、
-  gradle/cargo → `android-apk.yml`；全部成功后 `gh pr merge --squash`。
-  major 只打 `major-update` 标签，不自动合并；`do-not-merge` 标签可跳过。
-- `android-apk.yml` 用 `paths-ignore` 跳过纯文档/网页改动，npm 依赖 PR 不再触发
-  APK 构建；`web-verify.yml` 也只是 `npm run verify`，两者不要合并成一个大工作流。
-- **不要给 `main` 加要求 PR 的 branch protection**：仓库推送走 Git Database API
-  直接更新 ref，保护规则会把推送挡掉。自动合并的安全性由 bot 等待 CI 成功保证，
-  不依赖 required checks。
-- Dependabot PR 拿不到签名 Secrets，release 构建按既有逻辑跳过；Rust 测试、
-  Kotlin 单元测试与 debug APK 仍会完整运行。
-- 自动合并会让远端 `main` 前进，而本地因换行差异本来就不是同一 SHA。合并后先
-  `git fetch` 查看远端改过的文件；下一次用 Git Database API 推送前，把 `LOCAL_BASE`
-  换成与远端内容等价的新本地基准，避免用旧版本覆盖刚升级的依赖。
+### 5.5 提交后必须跟踪 CI
+
+```powershell
+& 'D:\SW\gh\gh.exe' run list --repo Gan332/app-wenku8-epub --workflow android-apk.yml --limit 3 --json databaseId,status,conclusion,headSha,url
+& 'D:\SW\gh\gh.exe' run watch <runId> --repo Gan332/app-wenku8-epub --exit-status
+& 'D:\SW\gh\gh.exe' run view <runId> --repo Gan332/app-wenku8-epub --log-failed
+```
+
+失败修复流程：读 `--log-failed` → 只修日志中的确切错误 → 本地 commit → 用 Git Database API 推送 → 跟踪新 run → 直到 `conclusion == "success"`。
 
 ## 6. 推送方式（重要）
 
-本机 `git push` 在 Windows Schannel 下不可靠，**必须使用 GitHub Git Database API 推送**：
+本机 `git push` 在 Windows Schannel 下不可靠，**必须使用 GitHub Git Database API**：
 
 1. `gh api repos/<repo>/git/ref/heads/main` 取当前 `parent` SHA
 2. `gh api repos/<repo>/git/commits/<parent>` 取 `base_tree`
@@ -730,9 +452,7 @@ Gradle；`build.gradle.kts` 读的是**文件路径**，不是 base64。
 5. `POST /git/commits`（message + tree + parents）
 6. `PATCH /git/refs/heads/main`（新 SHA）
 
-`gh` 可执行文件：`D:\SW\gh\gh.exe`
-
-**已有脚本**：`scripts/push-via-api.sh`，封装了上面 6 步，用法：
+`gh` 可执行文件：`D:\SW\gh\gh.exe`。已有脚本 `scripts/push-via-api.sh` 封装了以上 6 步：
 
 ```bash
 # 首次推送（LOCAL_BASE = 内容等价于远端 main 的本地提交）
@@ -742,56 +462,46 @@ LOCAL_BASE=9bce89f bash scripts/push-via-api.sh
 LOCAL_BASE=eee860e bash scripts/push-via-api.sh
 ```
 
-### 6.1 API 推送会让远端 SHA 与本地分叉（最容易踩）
+### 6.1 API 推送会让远端 SHA 与本地分叉
 
-API 创建的 commit **SHA 与本地不同**（内容等价，但换行可能被归一化成 CRLF）。
-后果：
+API 创建的 commit SHA 与本地不同（内容等价，换行可能被归一化成 CRLF）。后果：
 
-- `git merge-base --is-ancestor <remote> <local>` **会失败**，不能用它判祖先；
-- 不能用「远端 SHA == 本地 SHA」判断是否需要推送；
-- 必须以**远端 tree** 作 `base_tree`，并以一个「内容等价的本地提交」作 diff 基准，
-  否则会把 CRLF 差异回冲到本地内容上。
+- `git merge-base --is-ancestor <remote> <local>` 会失败，不能用它判祖先。
+- 不能用「远端 SHA == 本地 SHA」判断是否需要推送。
+- 必须以**远端 tree** 作 `base_tree`，并以一个「内容等价的本地提交」作 diff 基准，否则会把 CRLF 差异回冲到本地内容上。
 
 脚本已内置这个策略（`LOCAL_BASE` 环境变量），增量推送只需改这一个值。
 
 ### 6.2 其它已知坑
 
-- `gh api ... --input -` + stdin 管道、bash 进程替换 `<(...)` 在本机 Git Bash 下**不可用**
-  （`open /proc/<pid>/fd/63: cannot find the path`）。必须先把 JSON 写进临时文件再 `--input <文件>`。
-- Node `spawnSync` 调 `gh.exe` 会偶发 `EBUSY`（安全软件锁文件），**改用 bash 直接调用**更稳定。
-- 某个 `gh api` 响应可能为空导致 `unexpected end of JSON input`，此时先检查远端 SHA 是否已更新，
-  再决定是否重试，避免重复提交。
+- `gh api ... --input -` + stdin 管道、bash 进程替换 `<(...)` 在本机 Git Bash 下不可用（`open /proc/<pid>/fd/63: cannot find the path`）。必须先把 JSON 写进临时文件再 `--input <文件>`。
+- Node `spawnSync` 调 `gh.exe` 会偶发 `EBUSY`（安全软件锁文件），改用 bash 直接调用更稳定。
+- 某个 `gh api` 响应可能为空导致 `unexpected end of JSON input`；先检查远端 SHA 是否已更新，再决定是否重试，避免重复提交。
 
 ## 7. 发版流程
 
-0. 选预发布还是正式版：`v0.x.y-alphaNN` / `-betaNN` / `-rcN` 打 **prerelease** 标签，
-   `v0.x.y` 才是正式版；版本号语义化、不覆盖已发布标签
-1. 更新 `android/app/build.gradle.kts`：
-   - `versionCode` +1
-   - `versionName` 改为新版本
-2. 更新 `CHANGELOG.md`
-3. 新增 `docs/RELEASE_NOTES_vX.Y.Z.md`
-4. 更新 `README.md` 和 `android/README.md`
-5. 推送并确认 main 构建成功
+0. 选预发布还是正式版：`v0.x.y-alphaNN` / `-betaNN` / `-rcN` 打 prerelease 标签，`v0.x.y` 才是正式版；版本号语义化、不覆盖已发布标签。
+1. 更新 `android/app/build.gradle.kts`：`versionCode` +1，`versionName` 改为新版本。
+2. 更新 `CHANGELOG.md`。
+3. 新增 `docs/RELEASE_NOTES_vX.Y.Z.md`。
+4. 更新 `README.md` 和 `android/README.md`。
+5. 推送并确认 main 构建成功。
 6. 创建 Release：
 
 ```powershell
 & 'D:\SW\gh\gh.exe' release create 'v0.6.0' --repo Gan332/app-wenku8-epub --target 'main' --title '文库 EPUB 工坊 v0.6.0' --notes $notes
 ```
 
-7. 跟踪标签构建，确认 APK 上传
+7. 跟踪标签构建，确认 APK 上传。
 8. 核对 Release 资产：
 
 ```powershell
 & 'D:\SW\gh\gh.exe' release view v0.6.0 --repo Gan332/app-wenku8-epub --json url,assets
 ```
 
-版本规则：语义化版本，不覆盖已发布标签。
-
 ## 8. 分支与提交信息
 
-分支：`docs/ENGINEERING_SOP.md` 写了 develop/feature 分支流程，但 `develop` 已落后 `main`
-80+ 提交且不再使用 —— **直接在 `main` 上工作**，推送 main（含 PR）即触发 CI。
+直接在 `main` 上工作；推送 main（含 PR）即触发 CI。仓库只使用 `main`，不要切回旧的 `develop` 分支。
 
 Conventional Commits：
 
@@ -816,40 +526,49 @@ docs: release reader interaction fixes as v0.5.0
 修改相关模块前先阅读对应参考项目：
 
 - [TerryYu12/xy-reader](https://github.com/TerryYu12/xy-reader)
-  - `app/src/main/java/com/xyreader/reader/`：阅读器界面与 ViewModel（本工程阅读器的上游）
+  - `app/src/main/java/com/xyreader/reader/`：阅读器界面与 ViewModel（本工程阅读器上游）
   - `app/src/main/java/com/xyreader/archive/NovelPageSource.kt`：文字分页引擎
-  - 升级阅读器时对照上游 `main`，注意本工程已按 §4.8 做了裁剪
+  - 升级时对照上游 `main`，注意本工程已按 §4.3 裁剪
 - [dmzz-yyhyy/LightNovelReader](https://github.com/dmzz-yyhyy/LightNovelReader)
   - `api/web/`：数据源与探索页接口
-  - `defaultplugin/wenku8/`：Wenku8 数据源实现
+  - `defaultplugin/wenku8/`：Wenku8 数据源实现（只借鉴，不引入其账号 Cookie/Ktor）
   - `data/bookshelf/`：书架模型与排序
   - `data/statistics/`：阅读时长与连续天数统计
-  - （阅读器已于 0.13.0 移除，仅数据源与探索页思路仍可参考）
+  - 阅读器已于 0.13.0 移除，仅数据源与探索页思路仍可参考
 - [MewX/light-novel-library_Wenku8_Android](https://github.com/MewX/light-novel-library_Wenku8_Android)
   - Wenku8 页面组织方式和阅读交互
 
 只借鉴思路，不复制其旧 View 架构（XML、AsyncTask、自建图片缓存）。
 
-## 10. 禁止事项
+## 10. 交付前自检
 
-- 不要在本地执行 Gradle 构建
-- 不要使用 `git push`
-- 不要提交 APK、密钥、签名文件或 `local.properties`
-- 不要提交构建产物（`rust/target/`、`android/app/src/main/jniLibs/`，均已 gitignore）
-- 不要绕过源站登录/验证码
-- 不要把用户密码写入代码或日志
-- 不要新增 `preferencesDataStore` 实例
-- 不要在阅读器中硬编码主题
-- 不要在没有测试的情况下修改 EPUB 解析逻辑
-- 不要覆盖已发布 Release 标签
-
-## 11. 交付前自检
-
-- [ ] `git status` 干净
-- [ ] 版本号已递增
-- [ ] CHANGELOG 和 Release Notes 已更新
+- [ ] `git status` 干净（除预期改动）
+- [ ] 版本号已递增（发版时）
+- [ ] `CHANGELOG.md` 与 Release Notes 已更新（发版时）
+- [ ] 改动区域对应的守卫测试已通过；新增解析逻辑带夹具
 - [ ] main 分支 Actions 成功
-- [ ] 标签构建成功
-- [ ] Release 包含 `app-debug.apk`
-- [ ] 单元测试全部通过
-- [ ] 未引入新的密钥或本地路径
+- [ ] 标签构建成功（发版时）
+- [ ] Release 包含 `app-debug.apk`（发版时）
+- [ ] 未引入新的密钥、Cookie、本地路径或构建产物
+
+## 附录 A. 版本与依赖踩坑（历史）
+
+### A.1 MiuiX 0.9.x
+
+- 0.9.0 起 Maven 坐标改为 `miuix-ui` / `miuix-core`；旧坐标 `top.yukonga.miuix.kmp:miuix` 止于 `0.8.8`。
+- `kmp.extra` 包整体删除，`SuperDialog` → `top.yukonga.miuix.kmp.overlay.OverlayDialog`。
+- rc04 起图标改用可变字重符号集：`miuix-icons` → `miuix-icons-symbol`，`MiuixIcons.X`（`icon.extended`）移除，改为 `MiuixIcons.Symbol.X` + `rememberSymbolPainter(...)`；`Close` 在符号集中叫 `Close1`。
+- `rememberLayerBackdrop(backgroundColor = surface)` 把底色绘制并进离屏录制，不要在 block 里手写 `drawRect(surfaceColor)`。
+- 0.9.4 的 `TextStyles`（14 个字段）、`ThemeController`、`ColorSchemeMode`、`MiuixTheme` 签名未变；主题层无需为升级而改。
+
+### A.2 SDK 37 与构建链
+
+- `platforms;android-37` 不存在。SDK 37 起平台包带小版本号：基础包 `platforms;android-37.0`（`ApiLevel=37.0`、`IsBaseSdk=true`），`build-tools;37.0.0`。
+- MiuiX 0.9.5-rc02 起 AAR 要求 `minCompileMinorSdk=2`，必须装 `platforms;android-37.2`，`compileSdk` 用新 DSL：
+
+```kotlin
+compileSdk { version = release(37) { minorApiLevel = 2 } }
+```
+
+- `targetSdk` 可以保持 36（当前如此），不必跟着 compileSdk 升。
+- AGP 9.5.2 起强制 Gradle >= 9.9.x；`gradle-wrapper.properties` 与 workflow 的 `gradle-version` 必须一致。

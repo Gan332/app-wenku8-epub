@@ -7,8 +7,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        建议先看一眼 [`AGENTS.md`](../blob/main/AGENTS.md) 的「4.6.1 阅读优先」与「10. 禁止事项」——
-        本项目有明确的信息架构原则（底部导航只有书架/探索/设置三项）和安全红线，
+        建议先看一眼 [`AGENTS.md`](../blob/main/AGENTS.md) 的「4.6.1 阅读优先」与「0. 铁律与禁止事项」——
+        本项目有明确的信息架构原则（底部导航只有阅读/书架/探索/设置四项）和安全红线，
         部分想法会与它们冲突，事先对齐可以少走弯路。
 
   - type: textarea
@@ -25,18 +25,6 @@ body:
     attributes:
       label: 你期望的交互
       description: 具体一点：这个入口放在哪里、点了之后发生什么。
-    validations:
-      required: true
-
-  - type: dropdown
-    id: platform
-    attributes:
-      label: 涉及平台
-      multiple: true
-      options:
-        - Android 应用
-        - Web 版（Node.js）
-        - 两者都要
     validations:
       required: true
 
