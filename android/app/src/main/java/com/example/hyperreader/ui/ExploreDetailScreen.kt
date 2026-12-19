@@ -4,6 +4,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -361,7 +363,7 @@ private fun DetailHero(
         ) {
             CoverImage(
                 url = coverUrl,
-                contentDescription = title,
+                contentDescription = if (coverUrl != null) "查看《${title.ifBlank { "未命名" }}》封面" else null,
                 modifier = Modifier.fillMaxSize(),
                 targetWidth = LnrDimens.detailCoverWidth,
             )
@@ -747,7 +749,10 @@ private fun DetailInfoSheet(
 ) {
     OverlayBottomSheet(show = show, title = "作品信息", onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier.padding(vertical = UiDimens.spaceL),
+            modifier = Modifier
+                .heightIn(max = UiDimens.spaceXL * 16)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = UiDimens.spaceL),
             verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
         ) {
             if (title.isNotBlank()) {

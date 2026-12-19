@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,14 +23,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.hyperreader.model.BookshelfEntry
 import com.example.hyperreader.reader.BookmarkGroup
 import com.xyreader.core.BookmarkEntity
+import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -57,6 +62,8 @@ fun BookmarkCenterScreen(
 ) {
     val now = remember(groups) { System.currentTimeMillis() }
     val localUriByBookId = remember(bookshelf) { bookshelf.associate { it.bookId to it.localUri } }
+    var pendingRemoveBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
+    var pendingClearGroup by remember { mutableStateOf<BookmarkGroup?>(null) }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(top = UiDimens.spaceL),
@@ -85,14 +92,62 @@ fun BookmarkCenterScreen(
                             // 书已移出书架时本地书签定位不到文件，明确说明而不是点了没反应。
                             canOpen = !group.isLocal || localUriByBookId[group.hostBookId] != null,
                             onOpenBookmark = { bookmark -> onOpenBookmark(group, bookmark) },
-                            onRemoveBookmark = onRemoveBookmark,
+                            onRemoveBookmark = { bookmark -> pendingRemoveBookmark = bookmark },
                             onEditNote = onEditNote,
-                            onClearBook = onClearBook,
+                            onClearBook = { pendingClearGroup = group },
                         )
                     }
                 }
                 AppScrollBar(listState)
             }
+        }
+    }
+    OverlayDialog(
+        show = pendingRemoveBookmark != null,
+        title = "删除书签",
+        summary = pendingRemoveBookmark?.let { bookmark ->
+            "将删除第 ${bookmark.pageIndex + 1} 页的书签" +
+                (if (bookmark.note.isNotBlank()) "与备注" else "") +
+                "，操作不可撤销。"
+        } ?: "",
+        onDismissRequest = { pendingRemoveBookmark = null },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
+            Button(
+                onClick = {
+                    pendingRemoveBookmark?.let { onRemoveBookmark(it.id) }
+                    pendingRemoveBookmark = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("确认删除") }
+            TextButton(
+                text = "取消",
+                onClick = { pendingRemoveBookmark = null },
+                modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
+            )
+        }
+    }
+    OverlayDialog(
+        show = pendingClearGroup != null,
+        title = "清空书签",
+        summary = pendingClearGroup?.let { group ->
+            "将删除《${group.displayTitle}》的全部 ${group.bookmarks.size} 条书签与备注，操作不可撤销。"
+        } ?: "",
+        onDismissRequest = { pendingClearGroup = null },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
+            Button(
+                onClick = {
+                    pendingClearGroup?.let { onClearBook(it.hostBookId) }
+                    pendingClearGroup = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("确认清空") }
+            TextButton(
+                text = "取消",
+                onClick = { pendingClearGroup = null },
+                modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
+            )
         }
     }
 }
@@ -104,9 +159,9 @@ private fun BookmarkGroupCard(
     now: Long,
     canOpen: Boolean,
     onOpenBookmark: (BookmarkEntity) -> Unit,
-    onRemoveBookmark: (Long) -> Unit,
+    onRemoveBookmark: (BookmarkEntity) -> Unit,
     onEditNote: (Long, String) -> Unit,
-    onClearBook: (String) -> Unit,
+    onClearBook: (BookmarkGroup) -> Unit,
 ) {
     Card(
         Modifier.fillMaxWidth(),
@@ -138,7 +193,7 @@ private fun BookmarkGroupCard(
                 }
                 TextButton(
                     text = "清空",
-                    onClick = { onClearBook(group.hostBookId) },
+                    onClick = { onClearBook(group) },
                     modifier = Modifier.heightIn(min = UiDimens.touchMin),
                 )
             }
@@ -156,7 +211,7 @@ private fun BookmarkGroupCard(
                     bookmark = bookmark,
                     now = now,
                     onClick = { onOpenBookmark(bookmark) },
-                    onRemove = { onRemoveBookmark(bookmark.id) },
+                    onRemove = { onRemoveBookmark(bookmark) },
                     onEditNote = { note -> onEditNote(bookmark.id, note) },
                 )
             }
@@ -179,6 +234,7 @@ private fun BookmarkRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = UiDimens.rowMin)
                 .clickable(onClick = onClick)
                 .padding(vertical = UiDimens.spaceXS),
             horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
@@ -230,6 +286,11 @@ private fun BookmarkRow(
                     label = "写一条备注（如：此处伏笔）",
                     useLabelAsPlaceholder = true,
                     modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        onEditNote(draft)
+                        editing = false
+                    }),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
                     TextButton(
@@ -242,11 +303,7 @@ private fun BookmarkRow(
                     )
                     TextButton(
                         text = "清空",
-                        onClick = {
-                            draft = ""
-                            onEditNote("")
-                            editing = false
-                        },
+                        onClick = { draft = "" },
                         modifier = Modifier.heightIn(min = UiDimens.touchMin),
                     )
                 }

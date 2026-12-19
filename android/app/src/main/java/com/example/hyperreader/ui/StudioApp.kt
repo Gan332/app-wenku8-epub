@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
@@ -408,6 +410,8 @@ private fun StudioApp(
                     .widthIn(max = UiDimens.contentMaxWidth)
                     .fillMaxWidth()
                     .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .imePadding()
                     .nestedScroll(scrollBehavior.nestedScrollConnection)
                     .padding(horizontal = UiDimens.pagePadding),
             ) {

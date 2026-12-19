@@ -1,6 +1,7 @@
 package com.example.hyperreader.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -63,23 +64,26 @@ fun AuthorWorksScreen(state: StudioUiState, viewModel: StudioViewModel, modifier
                 description = "源站没有收录这位作者的公开作品。",
             )
 
-            else -> LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = UiDimens.spaceS),
-                verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
-            ) {
-                items(books, key = { it.id }) { book ->
-                    SearchResultCard(
-                        result = book,
-                        onOpen = {
-                            // 先关作者页再进详情：ShellPage 里作者页优先级更高，
-                            // 不关的话点书后仍停在作者页。
-                            viewModel.closeAuthorWorks()
-                            viewModel.openSearchBook(book)
-                        },
-                    )
+            else -> Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = UiDimens.spaceS),
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
+                ) {
+                    items(books, key = { it.id }) { book ->
+                        SearchResultCard(
+                            result = book,
+                            onOpen = {
+                                // 先关作者页再进详情：ShellPage 里作者页优先级更高，
+                                // 不关的话点书后仍停在作者页。
+                                viewModel.closeAuthorWorks()
+                                viewModel.openSearchBook(book)
+                            },
+                        )
+                    }
                 }
+                AppScrollBar(listState)
             }
         }
     }

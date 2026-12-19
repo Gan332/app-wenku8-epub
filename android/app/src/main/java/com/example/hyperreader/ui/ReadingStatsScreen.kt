@@ -94,10 +94,10 @@ fun ReadingStatsScreen(
                 horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
             ) {
                 listOf(0L to "自动", 13L to "13 周", 26L to "26 周", 52L to "52 周").forEach { (weeks, label) ->
-                    TextButton(
-                        text = if (heatWeeks == weeks) "✓ $label" else label,
+                    ChoiceButton(
+                        text = label,
+                        selected = heatWeeks == weeks,
                         onClick = { heatWeeks = weeks },
-                        modifier = Modifier.heightIn(min = UiDimens.touchMin),
                     )
                 }
             }
@@ -284,14 +284,10 @@ private fun ReadingGoalCard(
                 horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
             ) {
                 listOf(0, 15, 30, 45, 60, 90, 120).forEach { option ->
-                    TextButton(
-                        text = if (option == 0) {
-                            if (goalMinutes == 0) "✓ 关闭" else "关闭"
-                        } else {
-                            if (goalMinutes == option) "✓ $option 分" else "$option 分"
-                        },
+                    ChoiceButton(
+                        text = if (option == 0) "关闭" else "$option 分",
+                        selected = goalMinutes == option,
                         onClick = { onGoalChange(option) },
-                        modifier = Modifier.heightIn(min = UiDimens.touchMin),
                     )
                 }
             }

@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +33,7 @@ import com.example.hyperreader.model.BookshelfEntry
 import com.example.hyperreader.settings.ReadingProgress
 import com.example.hyperreader.ui.cover.CoverImage
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
@@ -39,6 +42,8 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private const val NOW_TICK_MS = 30_000L
 
 /**
  * 「读了多少」的百分比：按**章节**估算（页进度依赖字号，不能跨设备换算，AGENTS §4.8）。
@@ -72,7 +77,12 @@ fun ReadingHomeScreen(
     onOpenBookshelf: () -> Unit,
     onOpenExplore: () -> Unit,
 ) {
-    val now = remember(bookshelf, progress) { System.currentTimeMillis() }
+    val now by produceState(System.currentTimeMillis(), bookshelf, progress) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(NOW_TICK_MS)
+        }
+    }
     val withProgress = remember(bookshelf, progress) {
         bookshelf.filter { progress.containsKey(it.bookId) }.sortedByDescending { it.lastReadAt }
     }
@@ -245,7 +255,7 @@ private fun ContinueReadingCard(
             ) {
                 CoverImage(
                     url = entry.coverUrl,
-                    contentDescription = entry.title,
+                    contentDescription = null,
                     modifier = Modifier.fillMaxWidth().aspectRatio(LnrDimens.POSTER_ASPECT),
                     targetWidth = UiDimens.heroCoverWidth,
                 )
@@ -345,7 +355,7 @@ private fun RecentBookCard(
             ) {
                 CoverImage(
                     url = entry.coverUrl,
-                    contentDescription = entry.title,
+                    contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     targetWidth = UiDimens.recentCardWidth,
                 )

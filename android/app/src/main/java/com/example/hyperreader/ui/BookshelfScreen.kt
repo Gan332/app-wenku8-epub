@@ -108,6 +108,9 @@ fun BookshelfScreen(
     var batchSelection by remember { mutableStateOf(emptySet<String>()) }
     var batchTagInput by remember { mutableStateOf("") }
     var confirmBatchDelete by remember { mutableStateOf(false) }
+    var pendingShelfConfirm by remember { mutableStateOf<ShelfConfirm?>(null) }
+    var shownShelfConfirm by remember { mutableStateOf<ShelfConfirm?>(null) }
+    LaunchedEffect(pendingShelfConfirm) { if (pendingShelfConfirm != null) shownShelfConfirm = pendingShelfConfirm }
     // 阅读断点（第 x 章 · 第 y 段）：reader_progress_ 前缀键的全量视图
     val readingProgress by viewModel.readingProgress.collectAsStateWithLifecycle(initialValue = emptyMap())
     // 数据变化时刷新「N 分钟前」的基准时刻，避免长开应用后相对时间停在启动瞬间
@@ -377,10 +380,11 @@ fun BookshelfScreen(
                 color = secondaryTextColor(),
             )
             BookshelfSort.entries.forEach { option ->
-                TextButton(
-                    text = if (option == state.bookshelfSort) "✓ ${option.label}" else option.label,
+                ChoiceButton(
+                    text = option.label,
+                    selected = option == state.bookshelfSort,
                     onClick = { viewModel.setBookshelfSort(option) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             Text(
@@ -561,6 +565,36 @@ fun BookshelfScreen(
             )
         }
     }
+    val shelfConfirm = pendingShelfConfirm ?: shownShelfConfirm
+    OverlayDialog(
+        show = pendingShelfConfirm != null,
+        title = if (shelfConfirm is ShelfConfirm.Remove) "移出书架" else "删除离线缓存",
+        summary = when (val confirm = shelfConfirm) {
+            is ShelfConfirm.Remove -> "将把《${confirm.entry.title}》从书架移除，不会删除本地 EPUB 文件或已导出的 EPUB。"
+            is ShelfConfirm.ClearCache -> "将删除《${confirm.entry.title}》已缓存的章节正文，再次阅读时会重新下载。"
+            null -> ""
+        },
+        onDismissRequest = { pendingShelfConfirm = null },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
+            Button(
+                onClick = {
+                    when (val confirm = shelfConfirm) {
+                        is ShelfConfirm.Remove -> viewModel.removeFromShelf(confirm.entry.id)
+                        is ShelfConfirm.ClearCache -> viewModel.clearOnlineBookCache(confirm.entry.bookId)
+                        null -> Unit
+                    }
+                    pendingShelfConfirm = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (shelfConfirm is ShelfConfirm.Remove) "确认移除" else "删除缓存") }
+            TextButton(
+                text = "取消",
+                onClick = { pendingShelfConfirm = null },
+                modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
+            )
+        }
+    }
     // 书籍操作：与排序 Sheet 同一套轻量 Sheet 范式（AGENTS §4.12）。
     // 此前是锚在卡片行尾的 `Popup`，偏移写死 120dp——换字号/换机型后菜单会错位，
     // 而且它随列表项一起进出组合，滚动时会被卡片裁掉。
@@ -573,6 +607,8 @@ fun BookshelfScreen(
             onOpenRemote = { onOpenRemote(it); menuEntryId = null },
             onOpenDetail = { onOpenDetail(it); menuEntryId = null },
             onManageTags = { target -> menuEntryId = null; tagEditorEntryId = target.id },
+            onRequestClearCache = { target -> menuEntryId = null; pendingShelfConfirm = ShelfConfirm.ClearCache(target) },
+            onRequestRemove = { target -> menuEntryId = null; pendingShelfConfirm = ShelfConfirm.Remove(target) },
             onDismiss = { menuEntryId = null },
         )
     }
@@ -593,7 +629,7 @@ private fun BookshelfGroupHeader(section: BookshelfSection, expanded: Boolean, o
     // stickyHeader：跟随 LNR BookshelfHomeContent 的分组头，滚动时钉在顶部。
     // 直接给 Column 上背景色，不套 `Surface`：Surface 需要额外的 contentColor 参数，
     // 缺省时会做一次颜色复制并多出一层合成，这里只需要一块不透明底色挡住滚过去的卡片。
-    Column(Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.background)) {
+    Column(Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surface)) {
         Row(
             // 不加 horizontal 内边距：宿主（StudioApp 的 Column）已给过 pagePadding，
             // 再加一遍会让分组头比页内标题与卡片多缩进 16dp。
@@ -654,7 +690,7 @@ private fun BookshelfCard(
         ) {
             CoverImage(
                 url = entry.coverUrl,
-                contentDescription = entry.title,
+                contentDescription = null,
                 modifier = Modifier
                     .size(UiDimens.shelfCoverWidth, UiDimens.shelfCoverHeight)
                     .clip(RoundedCornerShape(UiDimens.cardCorner)),
@@ -801,6 +837,14 @@ private fun BookshelfSource.displayLabel(): String = when (this) {
     BookshelfSource.BILINOVEL -> "哔哩轻小说"
 }
 
+private sealed interface ShelfConfirm {
+    val entry: BookshelfEntry
+
+    data class ClearCache(override val entry: BookshelfEntry) : ShelfConfirm
+
+    data class Remove(override val entry: BookshelfEntry) : ShelfConfirm
+}
+
 /**
  * 书架条目「更多」操作菜单。
  *
@@ -819,6 +863,8 @@ private fun BookEntryMenu(
     onOpenRemote: (BookshelfEntry) -> Unit,
     onOpenDetail: (BookshelfEntry) -> Unit,
     onManageTags: (BookshelfEntry) -> Unit,
+    onRequestClearCache: (BookshelfEntry) -> Unit,
+    onRequestRemove: (BookshelfEntry) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -831,7 +877,10 @@ private fun BookEntryMenu(
         Column(
             // 上下再留一点：Sheet 的 `insideMargin` 只给左右（24dp）与底部，
             // 顶部贴着手柄会太挤。水平方向不再补，否则左右各 40dp。
-            modifier = Modifier.padding(vertical = UiDimens.spaceL),
+            modifier = Modifier
+                .heightIn(max = UiDimens.spaceXL * 14)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = UiDimens.spaceL),
             verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
         ) {
             Text(
@@ -898,7 +947,7 @@ private fun BookEntryMenu(
                 if (hasCache) {
                     TextButton(
                         text = "删除离线缓存",
-                        onClick = { act { viewModel.clearOnlineBookCache(entry.bookId) } },
+                        onClick = { act { onRequestClearCache(entry) } },
                         modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
                     )
                 }
@@ -915,7 +964,7 @@ private fun BookEntryMenu(
             )
             TextButton(
                 text = "移出书架",
-                onClick = { act { viewModel.removeFromShelf(entry.id) } },
+                onClick = { act { onRequestRemove(entry) } },
                 modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
                 colors = ButtonDefaults.textButtonColors(textColor = MiuixTheme.colorScheme.error),
             )
@@ -993,12 +1042,13 @@ private fun ShelfTagEditorSheet(
                 ) {
                     orderedTags.forEach { tag ->
                         val assigned = entry.tags.any { it.equals(tag, ignoreCase = true) }
-                        TextButton(
-                            text = if (assigned) "✓ #$tag" else "#$tag",
+                        ChoiceButton(
+                            text = "#$tag",
+                            selected = assigned,
                             onClick = {
                                 if (assigned) onRemoveTag(tag) else onAddTag(tag)
                             },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -1015,9 +1065,9 @@ private fun ShelfTagEditorSheet(
 /**
  * 书架首屏骨架，1:1 照搬 LNR `BookCardContentSkeleton` 的尺寸构成。
  *
- * LNR 的骨架与真实卡片严格同构：`146dp` 卡高、`4dp` 内边距、`94×144` 封面，
- * 文字栏四条占位依次是 `40dp`（标题 90% 宽）、`20dp`（作者 43% 宽）、
- * `32dp`（简介）——本工程第四行是「上次阅读」，故沿用同高度。
+ * 骨架与真实卡片同构：`128dp` 卡高、`10dp` 内边距、`74×104` 封面，
+ * 文字栏四行依次是标题（40dp，90% 宽）、作者（18dp，43% 宽）、
+ * 元信息（16dp，70% 宽）与上次阅读（16dp，55% 宽）。
  *
  * 骨架与内容同尺寸是硬要求（AGENTS §4.4）：否则数据到达时整屏跳位。
  */
@@ -1051,6 +1101,7 @@ private fun BookshelfSkeleton() {
                             ShimmerLine(Modifier.fillMaxWidth(0.9f), heightDp = 40)
                             ShimmerLine(Modifier.fillMaxWidth(0.43f), heightDp = 18)
                             ShimmerLine(Modifier.fillMaxWidth(0.7f), heightDp = 16)
+                            ShimmerLine(Modifier.fillMaxWidth(0.55f), heightDp = 16)
                         }
                     }
                 }

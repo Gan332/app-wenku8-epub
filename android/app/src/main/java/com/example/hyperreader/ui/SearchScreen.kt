@@ -245,7 +245,6 @@ fun SearchScreen(
                                         Text("加载更多")
                                     }
                                 }
-                                if (state.searchLoadingMore) CircularProgressIndicator(size = UiDimens.indicator)
                             } else if (state.searchPage > 0) {
                                 Text(
                                     "已加载第 ${state.searchPage} 页",
@@ -292,7 +291,7 @@ internal fun SearchResultCard(result: SearchBook, onOpen: (SearchBook) -> Unit, 
             ) {
                 CoverImage(
                     url = result.coverUrl,
-                    contentDescription = result.title,
+                    contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     targetWidth = UiDimens.searchCoverWidth,
                 )
