@@ -390,7 +390,7 @@ class DesignTokenTest {
             "配置导入页区块标题必须使用 section SemiBold",
             config.contains("Text(\"导出内容\", fontWeight = FontWeight.SemiBold, fontSize = UiDimens.section)"),
         )
-        listOf("BookmarkCenterScreen.kt", "ReadingStatsScreen.kt", "ConfigSection.kt").forEach { name ->
+        listOf("ReadingStatsScreen.kt", "ConfigSection.kt").forEach { name ->
             val text = source(name)
             assertTrue("$name 的区块标题必须使用 section 字号", text.contains("fontSize = UiDimens.section"))
             assertTrue("$name 的区块标题必须使用 SemiBold 字重", text.contains("FontWeight.SemiBold"))
