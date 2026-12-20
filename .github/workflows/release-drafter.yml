@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Update draft release
-        uses: release-drafter/release-drafter@v7
+        uses: release-drafter/release-drafter@v8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -37,6 +37,6 @@ jobs:
       pull-requests: write
     steps:
       - name: Label by conventional title
-        uses: release-drafter/release-drafter/autolabeler@v7
+        uses: release-drafter/release-drafter/autolabeler@v8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
