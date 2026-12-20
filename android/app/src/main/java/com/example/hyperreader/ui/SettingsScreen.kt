@@ -1017,7 +1017,7 @@ private fun CatalogSection(state: StudioUiState, viewModel: StudioViewModel, onI
     SettingsScaffold("书目缓存", viewModel::backSettings, listOf(
         {
             StudioPanel("本地索引") {
-                Text("已缓存 ${state.catalogSize} 本", fontWeight = FontWeight.Bold, fontSize = UiDimens.section)
+                Text("已缓存 ${state.catalogSize} 本", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)
                 Text(updated, fontSize = UiDimens.caption, color = secondaryTextColor())
                 Text("搜索与探索均基于本地索引，断网可用。", fontSize = UiDimens.captionSmall, color = tertiaryTextColor())
             }
@@ -1040,7 +1040,7 @@ private fun CatalogSection(state: StudioUiState, viewModel: StudioViewModel, onI
             StudioPanel("封面与插图") {
                 Text(
                     "占用 ${formatCacheSize(state.coverCacheBytes)}",
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = UiDimens.section,
                 )
                 Text(
@@ -1059,7 +1059,7 @@ private fun CatalogSection(state: StudioUiState, viewModel: StudioViewModel, onI
             StudioPanel("在线阅读") {
                 Text(
                     "占用 ${formatCacheSize(state.onlineCacheBytes)}",
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = UiDimens.section,
                 )
                 Text(

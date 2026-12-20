@@ -398,6 +398,91 @@ class DesignTokenTest {
     }
 
     /**
+     * 导出 / 下载记录与离线缓存页与其它页面共享同一套节奏与字号（0.19.0 UI 细节优化）。
+     *
+     * 章节选择与导出记录列表底部此前是 26dp，导出链路卡片内边距借用 cardInset，
+     * 导出摘要与目录失败标题缺字号；书架顶部的「正在导出 / 离线缓存」仍是 caption。
+     * 现在统一为列表底部 spaceL、项间距 spaceM、卡片内边距 spaceM、区块标题 section SemiBold、
+     * 书名 bodyStrong Bold，进行中卡片的取消按钮补足 48dp 触摸区。
+     */
+    @Test
+    fun exportHistoryAndCacheSharePageRhythm() {
+        val sourceRoot = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
+            .flatMap { dir -> sequenceOf(File(dir, "src/main/java"), File(dir, "app/src/main/java")) }
+            .firstOrNull { it.isDirectory }
+        requireNotNull(sourceRoot) { "未找到 src/main/java" }
+        fun source(name: String) = File(sourceRoot, "com/example/hyperreader/ui/$name").readText()
+
+        val studio = source("StudioApp.kt")
+        val studioLines = studio.lines().map { it.trim() }
+        assertTrue("导出链路卡片内边距必须使用 spaceM 令牌", !studio.contains("UiDimens.cardInset"))
+        assertEquals(
+            "章节选择与导出记录列表底部留白必须使用 spaceL",
+            2,
+            studioLines.zipWithNext().count { (a, b) ->
+                a == "contentPadding = PaddingValues(bottom = UiDimens.spaceL)," &&
+                    b == "verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),"
+            },
+        )
+        assertTrue(
+            "导出摘要标题必须使用 section SemiBold",
+            studioLines.contains("""Text("导出摘要", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)"""),
+        )
+        assertTrue(
+            "目录读取失败标题必须使用 section SemiBold",
+            studioLines.contains("""Text("目录读取失败", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)"""),
+        )
+        assertTrue(
+            "导出记录书名必须使用 bodyStrong Bold",
+            studioLines.contains("""Text(job.book.title, fontSize = UiDimens.bodyStrong, fontWeight = FontWeight.Bold, maxLines = 2)"""),
+        )
+
+        val exportRow = source("ExportProgressRow.kt")
+        assertTrue(
+            "书架「正在导出」标题必须使用 section SemiBold",
+            exportRow.lines().map { it.trim() }.windowed(3).any { (a, b, c) ->
+                a == "fontSize = UiDimens.section," && b == "fontWeight = FontWeight.SemiBold," &&
+                    c == "color = MiuixTheme.colorScheme.primary,"
+            },
+        )
+        assertTrue(
+            "进行中导出卡片的取消按钮必须有最小触摸高度",
+            exportRow.contains("modifier = Modifier.heightIn(min = UiDimens.touchMin),"),
+        )
+
+        val cacheRow = source("OnlineCacheProgressRow.kt")
+        assertTrue(
+            "书架「离线缓存」标题必须使用 section SemiBold",
+            cacheRow.lines().map { it.trim() }.windowed(3).any { (a, b, c) ->
+                a == "fontSize = UiDimens.section," && b == "fontWeight = FontWeight.SemiBold," &&
+                    c == "color = MiuixTheme.colorScheme.primary,"
+            },
+        )
+
+        val settings = source("SettingsScreen.kt")
+        val settingsLines = settings.lines().map { it.trim() }
+        val sectionSizeLines = settingsLines.indices.filter { settingsLines[it] == "fontSize = UiDimens.section," }
+        assertTrue(
+            "书目缓存页缓存占用标题必须使用 section SemiBold",
+            sectionSizeLines.isNotEmpty() &&
+                sectionSizeLines.all { settingsLines[it - 1] == "fontWeight = FontWeight.SemiBold," },
+        )
+        assertTrue(
+            "本地索引标题必须使用 section SemiBold",
+            settings.contains("fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)"),
+        )
+
+        val stats = source("ReadingStatsScreen.kt")
+        assertTrue(
+            "最近阅读书名必须使用 bodyStrong Bold",
+            stats.lines().map { it.trim() }.windowed(4).any { (a, b, c, d) ->
+                a == """session.title.ifBlank { "未命名书籍" },""" && b == "fontSize = UiDimens.bodyStrong," &&
+                    c == "fontWeight = FontWeight.Bold," && d == "maxLines = 1,"
+            },
+        )
+    }
+
+    /**
      * 应用 UI 的字号只能来自 `UiDimens` 七档令牌，不再混用 Miuix `textStyles` 字号体系。
      *
      * 空态、主视觉、分组面板与信息抽屉此前还在用 `footnote1/2`、`body2`、`title2`、

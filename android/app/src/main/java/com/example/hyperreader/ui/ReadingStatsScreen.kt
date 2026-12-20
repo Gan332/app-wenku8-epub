@@ -163,7 +163,7 @@ fun ReadingStatsScreen(
                             Text(
                                 session.title.ifBlank { "未命名书籍" },
                                 fontSize = UiDimens.bodyStrong,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
                             Text(

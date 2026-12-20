@@ -692,9 +692,9 @@ private fun ResolvingScreen(state: StudioUiState, viewModel: StudioViewModel) {
         // 关闭由顶栏返回图标 + 系统返回键给（PageChrome → CLOSE_EXPORT）。
         // 页名由顶栏给，这里只留加载/错误状态，不画大标题。
         state.detailError?.let { error ->
-            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.cardInset)) {
+            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.spaceM)) {
                 Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
-                    Text("目录读取失败", fontWeight = FontWeight.Bold)
+                    Text("目录读取失败", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)
                     Text(error, fontSize = UiDimens.body, color = secondaryTextColor())
                     Button(
                         onClick = viewModel::retryResolve,
@@ -776,8 +776,8 @@ private fun ChaptersScreen(state: StudioUiState, viewModel: StudioViewModel) {
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(bottom = UiDimens.spaceXL),
-                verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
+                contentPadding = PaddingValues(bottom = UiDimens.spaceL),
+                verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
             ) {
                 items(visible, key = { it.id }) { chapter -> ChapterRow(chapter, chapter.id in state.selectedIds) { viewModel.toggleChapter(chapter.id) } }
             }
@@ -795,15 +795,15 @@ private fun ExportScreen(state: StudioUiState, viewModel: StudioViewModel) {
         verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
     ) {
         BookHeader(book.title, book.author, book.category, selected, selected)
-        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.cardInset)) {
+        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.spaceM)) {
             Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
-                Text("导出摘要", fontWeight = FontWeight.Bold)
+                Text("导出摘要", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)
                 Text("章节：$selected", fontSize = UiDimens.bodyStrong)
                 Text("格式：EPUB 3 + NCX", fontSize = UiDimens.bodyStrong)
                 Text("保存位置：Download/EPUB", fontSize = UiDimens.bodyStrong)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("包含书籍封面", fontWeight = FontWeight.Bold)
+                        Text("包含书籍封面", fontSize = UiDimens.bodyStrong, fontWeight = FontWeight.Bold)
                         Text("封面下载失败不会阻止正文导出", fontSize = UiDimens.captionSmall, color = secondaryTextColor())
                     }
                     Switch(checked = state.includeCover, onCheckedChange = viewModel::setCover)
@@ -838,7 +838,7 @@ private fun ProgressContent(job: ExportJob, viewModel: StudioViewModel) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = UiDimens.spaceL),
         verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
     ) {
-        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.cardInset)) {
+        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.spaceM)) {
             Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
                 Text(job.book.title, fontSize = UiDimens.title, fontWeight = FontWeight.Bold)
                 Text(job.progress.message, color = secondaryTextColor())
@@ -850,7 +850,7 @@ private fun ProgressContent(job: ExportJob, viewModel: StudioViewModel) {
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${job.progress.percent}%", fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.primary)
+                    Text("${job.progress.percent}%", fontSize = UiDimens.bodyStrong, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.primary)
                     Text("章节 ${job.progress.completed}/${job.progress.total}", fontSize = UiDimens.caption)
                 }
                 Text(
@@ -899,13 +899,13 @@ private fun HistoryScreen(jobs: List<ExportJob>, viewModel: StudioViewModel) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = UiDimens.spaceXL),
+        contentPadding = PaddingValues(bottom = UiDimens.spaceL),
         verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
     ) {
         items(jobs, key = { it.id }) { job ->
-            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.cardInset)) {
+            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.spaceM)) {
                 Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS)) {
-                    Text(job.book.title, fontWeight = FontWeight.Bold, maxLines = 2)
+                    Text(job.book.title, fontSize = UiDimens.bodyStrong, fontWeight = FontWeight.Bold, maxLines = 2)
                     Text(statusText(job), color = MiuixTheme.colorScheme.primary, fontSize = UiDimens.caption)
                     Text("${job.chapterCount} 章 · ${job.progress.percent}% · ${job.createdAt.take(10)}", fontSize = UiDimens.captionSmall, color = secondaryTextColor())
                     if (job.status == JobStatus.completed) {
@@ -937,7 +937,7 @@ private fun HistoryScreen(jobs: List<ExportJob>, viewModel: StudioViewModel) {
 
 @Composable
 private fun BookHeader(title: String, author: String, category: String, total: Int, selected: Int) {
-    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.cardInset)) {
+    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.spaceM)) {
         Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS)) {
             Text(category, color = MiuixTheme.colorScheme.primary, fontSize = UiDimens.captionSmall, fontWeight = FontWeight.Bold)
             Text(title, fontSize = UiDimens.title, fontWeight = FontWeight.Bold, maxLines = 2)
@@ -956,7 +956,7 @@ private fun ChapterRow(chapter: Chapter, selected: Boolean, onToggle: () -> Unit
                 onClick = onToggle,
             )
             Column(Modifier.weight(1f).padding(vertical = UiDimens.spaceXS)) {
-                Text(chapter.title, maxLines = 2, fontSize = UiDimens.bodyStrong)
+                Text(chapter.title, maxLines = 2, fontSize = UiDimens.bodyStrong, fontWeight = FontWeight.Bold)
                 Text(chapter.volume + if (chapter.isIllustration) " · 插图章节" else "", color = secondaryTextColor(), fontSize = UiDimens.captionSmall)
             }
         }
@@ -969,7 +969,7 @@ internal fun MessageCard(message: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = UiDimens.panelCorner,
-        insideMargin = PaddingValues(UiDimens.cardInset),
+        insideMargin = PaddingValues(UiDimens.spaceM),
         colors = CardDefaults.defaultColors(
             color = MiuixTheme.colorScheme.error.copy(alpha = 0.12f),
             contentColor = MiuixTheme.colorScheme.error,

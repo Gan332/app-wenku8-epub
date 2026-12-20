@@ -37,8 +37,8 @@ fun ActiveOnlineCacheSection(
     ) {
         Text(
             "离线缓存",
-            fontSize = UiDimens.caption,
-            fontWeight = FontWeight.Bold,
+            fontSize = UiDimens.section,
+            fontWeight = FontWeight.SemiBold,
             color = MiuixTheme.colorScheme.primary,
         )
         jobs.forEach { job ->
