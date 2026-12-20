@@ -67,6 +67,9 @@ class Wenku8DataSource(
  * 与 [Wenku8DataSource] 分开：它**不带会话 Cookie**，只允许 `cf_clearance` 这类
  * 人机验证凭证（由 Application 注入 `clearanceCookieJar()`）。这样即使用户已登录，
  * 公开榜也不会把 `jieqiUserInfo` / `PHPSESSID` 发到匿名页面。
+ *
+ * 节奏：用户切到探索页触发的行/首页块走交互档（120ms 间隔、6 秒 6 次后自动退回 1 秒），
+ * 榜单不再逐行等满 1 秒；后台逐本补全 [loadBook] 仍走批量档，避免把 20 次补全挤成突刺。
  */
 class ExplorePublicSource(private val http: Wenku8HttpClient) : ExploreSectionSource {
     /** 与 [ExploreFeed] 同源的分区定义；书源侧提供者以它注册 LNR tap page。 */
@@ -79,7 +82,7 @@ class ExplorePublicSource(private val http: Wenku8HttpClient) : ExploreSectionSo
      * 卡片解析走 [Wenku8Parser.parsePublicCards]（跳过登录表单启发式，但仍识别风控页）。
      */
     override suspend fun loadRow(row: ExploreFeedRow): List<SearchBook> {
-        val result = http.fetchText(row.resolveUrl(), "explore-public:${row.id}", Wenku8Urls.BASE)
+        val result = http.fetchTextInteractive(row.resolveUrl(), "explore-public:${row.id}", Wenku8Urls.BASE)
         if (Wenku8Url.isLoginUrl(result.finalUrl)) {
             throw Wenku8Exception("公开榜单需要先完成站点登录或浏览器验证。", "AUTH_REQUIRED")
         }
@@ -88,7 +91,7 @@ class ExplorePublicSource(private val http: Wenku8HttpClient) : ExploreSectionSo
 
     /** 站点主页推荐块（LNR 首页）；匿名可访问，但主页不在中继白名单内，始终直连。 */
     suspend fun loadHomeBlocks(): List<Wenku8Parser.HomeBlock> {
-        val result = http.fetchText(Wenku8Urls.HOME, "explore-public:home", Wenku8Urls.BASE)
+        val result = http.fetchTextInteractive(Wenku8Urls.HOME, "explore-public:home", Wenku8Urls.BASE)
         if (Wenku8Url.isLoginUrl(result.finalUrl)) {
             throw Wenku8Exception("站点主页需要先完成浏览器验证。", "AUTH_REQUIRED")
         }

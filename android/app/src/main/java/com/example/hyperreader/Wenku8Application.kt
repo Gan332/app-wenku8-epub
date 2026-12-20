@@ -38,6 +38,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class Wenku8Application : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -62,6 +63,18 @@ class Wenku8Application : Application() {
                     Wenku8Endpoint.applyRelay(base)
                     Wenku8Endpoint.setRelayEnabled(enabled)
                     Wenku8Endpoint.applyPreferredHost(preferred)
+                    // 只预热 DNS：不发 HTTP 请求，也不占源站限流；首个页面/封面请求
+                    // 因此不必先等一次域名解析。设置变化时重新预热当前入口。
+                    withContext(Dispatchers.IO) {
+                        Wenku8HttpClient.prewarm(
+                            listOfNotNull(
+                                runCatching { java.net.URI(Wenku8Endpoint.activeDirectBase()).host }.getOrNull(),
+                                Wenku8Endpoint.relayHost(),
+                                "img.wenku8.com",
+                                "pic.wenku8.com",
+                            ),
+                        )
+                    }
                 }
         }
     }

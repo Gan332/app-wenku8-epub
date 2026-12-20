@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -14,6 +15,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.util.zip.GZIPInputStream
@@ -239,6 +241,7 @@ class Wenku8HttpClient(private val cacheDirectory: File, private val sessionCook
         var current = validateUrl(rawUrl, image)
         var redirects = 0
         var attempt = 0
+        var ioRetries = 0
         while (redirects <= MAX_REDIRECTS) {
             HttpRateLimiter.acquire(mode)
             val request = Request.Builder()
@@ -259,6 +262,13 @@ class Wenku8HttpClient(private val cacheDirectory: File, private val sessionCook
                 throw tlsError(error, current, mismatch = true)
             } catch (error: SSLHandshakeException) {
                 throw tlsError(error, current, mismatch = false)
+            } catch (error: IOException) {
+                // 连接被重置、连接/读取超时都是瞬时错误，重试一次往往就能恢复；
+                // 主动取消与 DNS、TLS、协议错误不重试，避免把用户取消变成第二次请求。
+                if (call.isCanceled() || !isTransientIoError(error) || ioRetries >= MAX_IO_RETRIES) throw error
+                ioRetries += 1
+                delay(IO_RETRY_DELAY_MS)
+                continue
             }
             val status = response.code
             if (status in REDIRECT_CODES) {
@@ -353,23 +363,15 @@ class Wenku8HttpClient(private val cacheDirectory: File, private val sessionCook
         // 图片走图片白名单（多放行站点自有图床 pic.777743.xyz，AGENTS §4.2）；页面/接口仍严格三域
         val allowed = if (image) Wenku8Url.isAllowedImageHost(parsed.host) else Wenku8Url.isAllowedHost(parsed.host)
         if (!allowed) throw Wenku8Exception("只允许访问受支持的书源。", "UNSUPPORTED_HOST")
-        try {
-            InetAddress.getAllByName(parsed.host).forEach { address ->
-                if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) {
-                    throw Wenku8Exception("已阻止内网地址。", "PRIVATE_ADDRESS")
-                }
-            }
-        } catch (error: Wenku8Exception) {
-            throw error
-        } catch (error: Exception) {
-            throw Wenku8Exception("无法解析来源域名。", "DNS_ERROR", error)
-        }
+        ensurePublicHost(parsed.host)
         return if (parsed.scheme == "http") parsed.newBuilder().scheme("https").build() else parsed
     }
 
     private fun readLimited(stream: java.io.InputStream, declared: Long, maxBytes: Int): ByteArray {
         if (declared > maxBytes) throw Wenku8Exception("资源超过大小限制。", "RESOURCE_TOO_LARGE")
-        val output = java.io.ByteArrayOutputStream()
+        // 声明了长度就按它预分配：正文页常有几百 KB，省掉多次扩容与整块拷贝。
+        val initialCapacity = if (declared in 1..maxBytes.toLong()) declared.toInt() else 16 * 1024
+        val output = java.io.ByteArrayOutputStream(initialCapacity)
         val buffer = ByteArray(16 * 1024)
         var total = 0L
         while (true) {
@@ -438,8 +440,24 @@ class Wenku8HttpClient(private val cacheDirectory: File, private val sessionCook
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private const val MAX_REDIRECTS = 5
         private const val MAX_RETRIES = 3
+        /** 瞬时连接错误的重试次数与间隔；DNS / TLS / 协议错误与主动取消不重试。 */
+        private const val MAX_IO_RETRIES = 1
+        private const val IO_RETRY_DELAY_MS = 500L
+        /** 已校验 host 的复用窗口：白名单仍是主控制，这里只省掉重复的阻塞 DNS 解析。 */
+        private const val HOST_VERIFY_TTL_MS = 10 * 60 * 1000L
+        private const val IDLE_CONNECTIONS = 10
+        private const val KEEP_ALIVE_MINUTES = 10L
         /** 403 时读取响应体前N 字节用于识别 Cloudflare 挑战页（够识别标题即可）。 */
         private const val CF_PEEK_LIMIT = 2048L
+
+        /**
+         * 已确认解析到公网地址的 host 及其校验时间。
+         *
+         * 每次请求（含每张封面、每次重定向）都做一次 [InetAddress.getAllByName] 会在
+         * IO 线程上叠加几十毫秒的阻塞调用。host 白名单才是访问控制的主边界，DNS 检查只是
+         * 附加的内网防护，因此同一 host 在短窗口内复用一次成功结果，不改变可达范围。
+         */
+        private val verifiedHosts = ConcurrentHashMap<String, Long>()
 
         /** 进程内共享的连接池与调度器；协议/TLS 口径集中在这里。 */
         private val sharedClient: OkHttpClient by lazy {
@@ -447,11 +465,42 @@ class Wenku8HttpClient(private val cacheDirectory: File, private val sessionCook
                 // 协议与 TLS 口径集中在 Wenku8NetProtocols（HTTP/2 优先 + TLS 1.3，见该文件 KDoc）
                 .protocols(Wenku8NetProtocols.protocols())
                 .connectionSpecs(Wenku8NetProtocols.tlsSpecs())
+                // 封面、插图与页面分散在 2~4 个域上；默认 5 条 × 5 分钟的空闲连接
+                // 会在长列表滚动时反复重连重握手，这里放宽到 10 条 × 10 分钟。
+                .connectionPool(ConnectionPool(IDLE_CONNECTIONS, KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(45, TimeUnit.SECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()
+        }
+
+        private fun ensurePublicHost(rawHost: String) {
+            val host = rawHost.lowercase()
+            val now = System.currentTimeMillis()
+            val checkedAt = verifiedHosts[host]
+            if (checkedAt != null && now - checkedAt in 0 until HOST_VERIFY_TTL_MS) return
+            try {
+                InetAddress.getAllByName(host).forEach { address ->
+                    if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) {
+                        throw Wenku8Exception("已阻止内网地址。", "PRIVATE_ADDRESS")
+                    }
+                }
+            } catch (error: Wenku8Exception) {
+                throw error
+            } catch (error: Exception) {
+                throw Wenku8Exception("无法解析来源域名。", "DNS_ERROR", error)
+            }
+            verifiedHosts[host] = now
+        }
+
+        /**
+         * 启动预热：只解析 DNS，不发任何 HTTP 请求；失败静默。
+         *
+         * 把解析结果放进 [verifiedHosts]，让首个页面/封面请求不必先等一次域名解析。
+         */
+        fun prewarm(hosts: Collection<String>) {
+            hosts.forEach { host -> if (host.isNotBlank()) runCatching { ensurePublicHost(host) } }
         }
     }
 }
@@ -470,7 +519,8 @@ internal fun decodeHttpContent(bytes: ByteArray, encoding: String): ByteArray {
         encoding.contains("deflate", ignoreCase = true) -> InflaterInputStream(bytes.inputStream())
         else -> return bytes
     }
-    val output = java.io.ByteArrayOutputStream(bytes.size * 4)
+    // 解压后体积通常是压缩体的数倍；初始容量设上限，避免大响应直接预分配几十 MB。
+    val output = java.io.ByteArrayOutputStream((bytes.size * 4).coerceIn(1024, 4 * 1024 * 1024))
     val buffer = ByteArray(16 * 1024)
     try {
         stream.use { input ->
@@ -485,3 +535,10 @@ internal fun decodeHttpContent(bytes: ByteArray, encoding: String): ByteArray {
     }
     return if (output.size() == 0) bytes else output.toByteArray()
 }
+
+/**
+ * 连接被重置、连接/读取超时这类瞬时错误值得自动重试一次；
+ * DNS 失败、TLS 证书错误、协议错误与主动取消不重试。
+ */
+internal fun isTransientIoError(error: IOException): Boolean =
+    error is java.net.SocketTimeoutException || error is java.net.SocketException

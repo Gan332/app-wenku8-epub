@@ -1,9 +1,12 @@
 package com.example.hyperreader.core
 
 import com.example.hyperreader.model.Book
+import com.example.hyperreader.model.BookIndex
 import com.example.hyperreader.model.Chapter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -45,7 +48,9 @@ class ExploreDetailRepository(context: android.content.Context) {
     /**
      * 拉取一本书的详情。
      *
-     * 两次请求都用交互档节流，串行发出（源站不接受并发节奏）：
+     * 两个请求都用交互档节流，并**并发**发出：目录地址只由书籍 ID 与分类号决定，
+     * 不依赖 `articleinfo.php` 的解析结果，所以总耗时从「两次往返 + 间隔」降到
+     * 「一次往返 + 间隔」，同时仍受交互档 120ms 间隔、6 秒 6 次的上限约束：
      * 1. `articleinfo.php?id=` → 标题/作者/封面/简介/标签/字数/状态
      * 2. `novel/{cat}/{id}/index.htm` → 章节目录（用于章节数与选章）
      *
@@ -58,37 +63,38 @@ class ExploreDetailRepository(context: android.content.Context) {
 
         lock.withLock { cache[id] }?.let { return@withContext it }
 
-        val info = http.fetchTextInteractive(Wenku8Urls.articleInfo(id), "detail-info-$id", Wenku8Urls.BASE)
-        val entry = Wenku8Parser.parseCatalogEntry(info.html, info.finalUrl)
-        val book = entry.toBook(fallback)
-
-        // 目录页：拿章节列表。优先用详情页解析出的真实目录地址，缺失才按分类号兜底。
-        // 失败时降级为「只有书籍信息」，不阻断详情展示。
-        val directory = book.directoryUrl?.takeIf { it.isNotBlank() } ?: Wenku8Urls.index(id, fallback?.category)
-        val index = try {
-            val page = http.fetchTextInteractive(directory, "detail-index-$id", Wenku8Urls.BASE)
-            Result.success(Wenku8Parser.parseIndex(page.html, page.finalUrl, id))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            // 目录页失败可降级；但取消不是失败，必须继续向上传播。
-            Result.failure(error)
-        }
-
-        val detail = ExploreBookDetail(
-            book = book,
-            chapters = index.getOrNull()?.chapters.orEmpty(),
-            indexError = index.exceptionOrNull()?.message,
-            cachedAt = System.currentTimeMillis(),
-        )
-        lock.withLock {
-            cache[id] = detail
-            while (cache.size > MAX_CACHED) {
-                val oldest = cache.keys.firstOrNull() ?: break
-                cache.remove(oldest)
+        val directory = Wenku8Urls.index(id, fallback?.category)
+        return@withContext coroutineScope {
+            val index = async { fetchIndex(id, directory) }
+            val info = http.fetchTextInteractive(Wenku8Urls.articleInfo(id), "detail-info-$id", Wenku8Urls.BASE)
+            val entry = Wenku8Parser.parseCatalogEntry(info.html, info.finalUrl)
+            val book = entry.toBook(fallback)
+            val indexResult = index.await()
+            val detail = ExploreBookDetail(
+                book = book,
+                chapters = indexResult.getOrNull()?.chapters.orEmpty(),
+                indexError = indexResult.exceptionOrNull()?.message,
+                cachedAt = System.currentTimeMillis(),
+            )
+            lock.withLock {
+                cache[id] = detail
+                while (cache.size > MAX_CACHED) {
+                    val oldest = cache.keys.firstOrNull() ?: break
+                    cache.remove(oldest)
+                }
             }
+            detail
         }
-        detail
+    }
+
+    /** 目录页单独失败只记录原因，不影响详情展示；取消必须继续向上传播。 */
+    private suspend fun fetchIndex(id: String, url: String): Result<BookIndex> = try {
+        val page = http.fetchTextInteractive(url, "detail-index-$id", Wenku8Urls.BASE)
+        Result.success(Wenku8Parser.parseIndex(page.html, page.finalUrl, id))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        Result.failure(error)
     }
 
     /** 清掉缓存：用户在详情页点「刷新」时用。 */
