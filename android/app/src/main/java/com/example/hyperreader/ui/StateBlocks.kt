@@ -24,7 +24,6 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 共用状态呈现：加载中 / 空态 / 出错。
@@ -98,14 +97,14 @@ fun EmptyState(
             }
             Text(
                 title,
-                style = MiuixTheme.textStyles.headline2,
+                fontSize = UiDimens.title,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
             )
             if (!description.isNullOrBlank()) {
                 Text(
                     description,
-                    style = MiuixTheme.textStyles.body2,
+                    fontSize = UiDimens.body,
                     color = tertiaryTextColor(),
                     textAlign = TextAlign.Center,
                 )

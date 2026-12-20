@@ -139,7 +139,6 @@ fun ExploreDetailScreen(
             EmptyState(
                 title = "无法加载书籍详情",
                 description = error,
-                modifier = Modifier.padding(horizontal = UiDimens.spaceL),
                 actionLabel = "重试",
                 onAction = onRetry,
             )
@@ -160,10 +159,10 @@ fun ExploreDetailScreen(
             // 左右内边距由宿主给一次（StudioApp 的 Column 已 padding(pagePadding)）。
             // 底部额外留出悬浮按钮的高度，最后一章不会被「开始阅读」挡住。
             contentPadding = PaddingValues(
-                top = UiDimens.spaceS,
-                bottom = LnrDimens.detailFabInset + UiDimens.touchMin + UiDimens.spaceXL,
+                top = UiDimens.spaceL,
+                bottom = LnrDimens.detailFabInset + UiDimens.touchMin + UiDimens.spaceL,
             ),
-            verticalArrangement = Arrangement.spacedBy(UiDimens.spaceL),
+            verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
         ) {
             if (emptyLoading) {
                 item(key = "skeleton") { DetailSkeleton() }
@@ -679,7 +678,7 @@ private fun ChapterRow(
 @Composable
 private fun DetailSectionTitle(title: String, trailing: String? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = UiDimens.section, fontWeight = FontWeight.Bold)
+        Text(title, fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)
         if (!trailing.isNullOrBlank()) {
             Spacer(Modifier.weight(1f))
             Text(trailing, fontSize = UiDimens.captionSmall, color = tertiaryTextColor())
@@ -691,7 +690,7 @@ private fun DetailSectionTitle(title: String, trailing: String? = null) {
 @Composable
 private fun DetailSkeleton() {
     ShimmerGroup {
-        Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceL)) {
+        Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -705,12 +704,13 @@ private fun DetailSkeleton() {
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
                 ) {
-                    ShimmerLine(heightDp = 26, modifier = Modifier.fillMaxWidth(0.85f))
-                    ShimmerLine(heightDp = 14, modifier = Modifier.fillMaxWidth(0.5f))
-                    ShimmerLine(heightDp = 14, modifier = Modifier.fillMaxWidth(0.65f))
-                    ShimmerLine(heightDp = 14, modifier = Modifier.fillMaxWidth(0.4f))
+                    ShimmerLine(heightDp = 32, modifier = Modifier.fillMaxWidth(0.85f))
+                    ShimmerLine(heightDp = 18, modifier = Modifier.fillMaxWidth(0.45f))
+                    ShimmerLine(heightDp = 16, modifier = Modifier.fillMaxWidth(0.35f))
+                    ShimmerLine(heightDp = 16, modifier = Modifier.fillMaxWidth(0.6f))
+                    ShimmerLine(heightDp = 16, modifier = Modifier.fillMaxWidth(0.7f))
                 }
             }
             Row(
@@ -725,10 +725,12 @@ private fun DetailSkeleton() {
                     )
                 }
             }
-            ShimmerLine(heightDp = 18, modifier = Modifier.fillMaxWidth(0.25f))
-            ShimmerLine(heightDp = 14)
-            ShimmerLine(heightDp = 14)
-            ShimmerLine(heightDp = 14, modifier = Modifier.fillMaxWidth(0.7f))
+            Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS)) {
+                ShimmerLine(heightDp = 24, modifier = Modifier.fillMaxWidth(0.25f))
+                ShimmerLine(heightDp = 20)
+                ShimmerLine(heightDp = 20)
+                ShimmerLine(heightDp = 20, modifier = Modifier.fillMaxWidth(0.7f))
+            }
         }
     }
 }
@@ -765,7 +767,7 @@ private fun DetailInfoSheet(
             if (latestChapter.isNotBlank()) StudioFactRow("最新章节", latestChapter)
             StudioFactRow("来源", sourceLabel)
             if (tags.isNotEmpty()) {
-                Text("标签", style = MiuixTheme.textStyles.footnote1, color = tertiaryTextColor())
+                Text("标签", fontSize = UiDimens.caption, color = tertiaryTextColor())
                 Text(tags.joinToString(" · "), fontSize = UiDimens.body, color = secondaryTextColor())
             }
         }

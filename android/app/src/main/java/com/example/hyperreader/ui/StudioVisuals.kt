@@ -88,19 +88,19 @@ fun StudioHero(
                 Text(
                     kicker,
                     color = colors.primary,
-                    style = MiuixTheme.textStyles.footnote2,
+                    fontSize = UiDimens.captionSmall,
                     fontWeight = FontWeight.Bold,
                 )
             }
             Text(
                 title,
-                style = MiuixTheme.textStyles.title2,
+                fontSize = UiDimens.title,
                 fontWeight = FontWeight.Bold,
                 color = colors.onSurface,
             )
             Text(
                 description,
-                style = MiuixTheme.textStyles.body2,
+                fontSize = UiDimens.body,
                 color = secondaryTextColor(),
             )
             actions?.let {
@@ -138,7 +138,7 @@ fun StudioPanel(
         if (!title.isNullOrBlank()) {
             Text(
                 title,
-                style = MiuixTheme.textStyles.footnote1,
+                fontSize = UiDimens.caption,
                 fontWeight = FontWeight.Bold,
                 color = tertiaryTextColor(),
             )
@@ -207,13 +207,13 @@ fun StudioFactRow(
         Text(
             label,
             modifier = Modifier.weight(1f),
-            style = MiuixTheme.textStyles.footnote1,
+            fontSize = UiDimens.caption,
             color = tertiaryTextColor(),
         )
         Text(
             value,
             modifier = Modifier.weight(1.4f),
-            style = MiuixTheme.textStyles.body2,
+            fontSize = UiDimens.body,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.End,
             maxLines = 2,

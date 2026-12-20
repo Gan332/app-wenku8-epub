@@ -213,7 +213,7 @@ fun SearchScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = UiDimens.spaceXL),
+                    contentPadding = PaddingValues(bottom = UiDimens.spaceL),
                     verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
                 ) {
                     items(state.searchResults, key = { it.id }) { result ->
@@ -302,7 +302,7 @@ internal fun SearchResultCard(result: SearchBook, onOpen: (SearchBook) -> Unit, 
             ) {
                 Text(
                     result.title,
-                    fontSize = UiDimens.section,
+                    fontSize = UiDimens.bodyStrong,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -332,6 +332,7 @@ internal fun SearchResultCard(result: SearchBook, onOpen: (SearchBook) -> Unit, 
                     Text(
                         "最新：${result.latestChapter}",
                         fontSize = UiDimens.captionSmall,
+                        color = secondaryTextColor(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -351,7 +352,7 @@ private fun SearchCaptchaCard(state: StudioUiState, viewModel: StudioViewModel) 
         insideMargin = PaddingValues(UiDimens.spaceM),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
-            Text("搜索验证", fontSize = UiDimens.section, fontWeight = FontWeight.Bold)
+            Text("搜索验证", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)
             Text(
                 "请输入图片中的 4 位验证码，通过后 30 分钟内搜索免验证。",
                 fontSize = UiDimens.caption,

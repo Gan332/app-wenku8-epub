@@ -114,7 +114,7 @@ fun ExploreScreen(
                         top = UiDimens.spaceL,
                         bottom = UiDimens.spaceL + LocalFloatingBarInset.current,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
                 ) {
                     state.exploreMessage?.let { message ->
                         item(key = "explore-message") { MessageCard(message) }

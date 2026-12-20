@@ -244,6 +244,95 @@ class DesignTokenTest {
     }
 
     /**
+     * 探索 / 详情 / 搜索与阅读页、书架页共享同一套页面节奏（0.19.0 UI 细节优化）。
+     *
+     * 三页此前各有一套上下留白与列表间距：探索列表是 spaceS、详情页顶部 6dp 且区块 18dp、
+     * 搜索列表底部 26dp；区块标题也混用 Bold / SemiBold。现在统一为顶部 / 底部 spaceL、
+     * 页面项间距 spaceM、区块标题 section SemiBold；详情页悬浮按钮安全距离仍保留在底部留白里。
+     */
+    @Test
+    fun exploreDetailAndSearchSharePageRhythm() {
+        val sourceRoot = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
+            .flatMap { dir -> sequenceOf(File(dir, "src/main/java"), File(dir, "app/src/main/java")) }
+            .firstOrNull { it.isDirectory }
+        requireNotNull(sourceRoot) { "未找到 src/main/java" }
+        fun source(name: String) = File(sourceRoot, "com/example/hyperreader/ui/$name").readText()
+
+        val explore = source("ExploreScreen.kt")
+        assertTrue(
+            "探索页上下留白未对齐",
+            explore.contains("top = UiDimens.spaceL") &&
+                explore.contains("bottom = UiDimens.spaceL + LocalFloatingBarInset.current"),
+        )
+        assertTrue(
+            "探索页列表项间距必须使用 spaceM",
+            explore.contains("verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)"),
+        )
+
+        val detail = source("ExploreDetailScreen.kt")
+        assertTrue("详情页顶部留白必须使用 spaceL", detail.contains("top = UiDimens.spaceL"))
+        assertTrue(
+            "详情页底部留白必须保留悬浮按钮高度并以 spaceL 收尾",
+            detail.contains("bottom = LnrDimens.detailFabInset + UiDimens.touchMin + UiDimens.spaceL"),
+        )
+        assertTrue(
+            "详情页区块间距必须使用 spaceM",
+            detail.contains("verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)"),
+        )
+        assertTrue(
+            "详情页区块标题必须使用 section SemiBold",
+            detail.contains("Text(title, fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)"),
+        )
+
+        val search = source("SearchScreen.kt")
+        assertTrue("搜索页顶部留白必须使用 spaceL", search.contains(".padding(top = UiDimens.spaceL)"))
+        assertTrue(
+            "搜索结果列表底部留白必须使用 spaceL",
+            search.contains("contentPadding = PaddingValues(bottom = UiDimens.spaceL)"),
+        )
+        assertTrue("搜索结果书名必须使用 bodyStrong 字号令牌", search.contains("fontSize = UiDimens.bodyStrong"))
+
+        listOf("ExploreSections.kt", "ExploreDetailScreen.kt", "SearchScreen.kt").forEach { name ->
+            val text = source(name)
+            assertTrue("$name 的区块标题必须使用 section 字号", text.contains("fontSize = UiDimens.section"))
+            assertTrue("$name 的区块标题必须使用 SemiBold 字重", text.contains("FontWeight.SemiBold"))
+        }
+    }
+
+    /**
+     * 应用 UI 的字号只能来自 `UiDimens` 七档令牌，不再混用 Miuix `textStyles` 字号体系。
+     *
+     * 空态、主视觉、分组面板与信息抽屉此前还在用 `footnote1/2`、`body2`、`title2`、
+     * `headline2`，与其它页面的 `UiDimens.*` 字号并存导致同层级标题大小不一。
+     * `AppMiuixTheme.kt` 例外：读取 `textStyles` 只为把下载的 MiSans 字体族注入全部样式。
+     */
+    @Test
+    fun appUiTypeScaleComesFromUiDimens() {
+        val sourceRoot = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
+            .flatMap { dir -> sequenceOf(File(dir, "src/main/java"), File(dir, "app/src/main/java")) }
+            .firstOrNull { it.isDirectory }
+        requireNotNull(sourceRoot) { "未找到 src/main/java" }
+        val uiRoot = File(sourceRoot, "com/example/hyperreader/ui")
+        val offenders = uiRoot.listFiles().orEmpty()
+            .filter { it.isFile && it.extension == "kt" && it.name != "AppMiuixTheme.kt" }
+            .flatMap { file ->
+                file.readLines().mapIndexedNotNull { index, line ->
+                    if (line.contains("MiuixTheme.textStyles.")) "${file.name}:${index + 1}: ${line.trim()}" else null
+                }
+            }
+        assertTrue(
+            "应用 UI 混入了 Miuix textStyles 字号，请改用 UiDimens 字号令牌：\n" + offenders.joinToString("\n"),
+            offenders.isEmpty(),
+        )
+
+        val stateBlocks = File(uiRoot, "StateBlocks.kt").readText()
+        assertTrue("空态标题必须使用 title 字号令牌", stateBlocks.contains("fontSize = UiDimens.title"))
+        val visuals = File(uiRoot, "StudioVisuals.kt").readText()
+        assertTrue("主视觉标题必须使用 title 字号令牌", visuals.contains("fontSize = UiDimens.title"))
+        assertTrue("主视觉与信息行正文必须使用 body 字号令牌", visuals.contains("fontSize = UiDimens.body"))
+    }
+
+    /**
      * 主导航必须保持四项且顺序与 LNR `MainDestination` 一致（AGENTS §4.6.1）。
      *
      * 0.19.0 之前是三项（书架/探索/设置），对齐上游后加入「阅读」并置为默认首屏。
