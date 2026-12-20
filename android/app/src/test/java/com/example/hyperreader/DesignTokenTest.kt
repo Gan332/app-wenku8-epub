@@ -300,6 +300,104 @@ class DesignTokenTest {
     }
 
     /**
+     * 设置 / 书签中心 / 作者页与其它主页面共享同一套页面节奏（0.19.0 UI 细节优化）。
+     *
+     * 设置索引页顶部 14dp、二级页顶部 10dp 且列表底部 26dp、项间距 10dp；
+     * 书签中心列表项间距 10dp + 底部 26dp；作者页上下各 10dp。现在统一为顶部 / 底部 spaceL
+     * （主导航内再叠底栏安全距离）、页面项间距 spaceM、区块标题 section SemiBold、
+     * 卡片书名 bodyStrong Bold；设置分类标签用 body。
+     */
+    @Test
+    fun settingsBookmarkAndAuthorSharePageRhythm() {
+        val sourceRoot = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
+            .flatMap { dir -> sequenceOf(File(dir, "src/main/java"), File(dir, "app/src/main/java")) }
+            .firstOrNull { it.isDirectory }
+        requireNotNull(sourceRoot) { "未找到 src/main/java" }
+        fun source(name: String) = File(sourceRoot, "com/example/hyperreader/ui/$name").readText()
+
+        val settings = source("SettingsScreen.kt")
+        assertTrue(
+            "设置索引页上下留白必须使用 spaceL 并叠底栏安全距离",
+            settings.contains(
+                "contentPadding = PaddingValues(top = UiDimens.spaceL, bottom = UiDimens.spaceL + LocalFloatingBarInset.current)",
+            ),
+        )
+        assertTrue(
+            "设置二级页顶部留白与项间距必须使用 spaceL / spaceM",
+            settings.contains(
+                "Column(Modifier.fillMaxSize().padding(top = UiDimens.spaceL), verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM))",
+            ),
+        )
+        assertTrue(
+            "设置二级页列表底部留白必须使用 spaceL 并叠底栏安全距离",
+            settings.contains("contentPadding = PaddingValues(bottom = UiDimens.spaceL + LocalFloatingBarInset.current)"),
+        )
+        val settingsLines = settings.lines().map { it.trim() }
+        assertTrue(
+            "设置分类标签必须使用 body 字号令牌",
+            settingsLines.zipWithNext().any { (a, b) -> a == "category.title," && b == "fontSize = UiDimens.body," },
+        )
+
+        val bookmark = source("BookmarkCenterScreen.kt")
+        assertTrue("书签中心顶部留白必须使用 spaceL", bookmark.contains(".padding(top = UiDimens.spaceL)"))
+        assertTrue(
+            "书签中心列表底部留白必须使用 spaceL",
+            bookmark.contains("contentPadding = PaddingValues(bottom = UiDimens.spaceL)"),
+        )
+        assertTrue(
+            "书签中心列表项间距必须使用 spaceM",
+            bookmark.contains("verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)"),
+        )
+        val bookmarkLines = bookmark.lines().map { it.trim() }
+        assertTrue(
+            "书签组书名必须使用 bodyStrong Bold",
+            bookmarkLines.windowed(3).any { (a, b, c) ->
+                a == "group.displayTitle," && b == "fontWeight = FontWeight.Bold," && c == "fontSize = UiDimens.bodyStrong,"
+            },
+        )
+
+        val author = source("AuthorWorksScreen.kt")
+        assertTrue("作者页顶部留白必须使用 spaceL", author.contains("modifier.fillMaxSize().padding(top = UiDimens.spaceL)"))
+        assertTrue(
+            "作者页列表底部留白必须使用 spaceL",
+            author.contains("contentPadding = PaddingValues(bottom = UiDimens.spaceL)"),
+        )
+        assertTrue(
+            "作者页列表项间距必须使用 spaceM",
+            author.contains("verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)"),
+        )
+
+        val stats = source("ReadingStatsScreen.kt")
+        assertTrue(
+            "阅读统计页底部留白必须使用 spaceL 并叠底栏安全距离",
+            stats.contains(".padding(top = UiDimens.spaceL, bottom = UiDimens.spaceL + LocalFloatingBarInset.current)"),
+        )
+        assertTrue(
+            "阅读统计页项间距必须使用 spaceM",
+            stats.contains("verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)"),
+        )
+        assertTrue(
+            "阅读统计区块标题必须使用 section SemiBold",
+            stats.contains("Text(\"按书籍统计\", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)"),
+        )
+        assertTrue(
+            "阅读统计书目卡片书名必须使用 bodyStrong Bold",
+            stats.contains("Text(title, fontSize = UiDimens.bodyStrong, fontWeight = FontWeight.Bold, maxLines = 1)"),
+        )
+
+        val config = source("ConfigSection.kt")
+        assertTrue(
+            "配置导入页区块标题必须使用 section SemiBold",
+            config.contains("Text(\"导出内容\", fontWeight = FontWeight.SemiBold, fontSize = UiDimens.section)"),
+        )
+        listOf("BookmarkCenterScreen.kt", "ReadingStatsScreen.kt", "ConfigSection.kt").forEach { name ->
+            val text = source(name)
+            assertTrue("$name 的区块标题必须使用 section 字号", text.contains("fontSize = UiDimens.section"))
+            assertTrue("$name 的区块标题必须使用 SemiBold 字重", text.contains("FontWeight.SemiBold"))
+        }
+    }
+
+    /**
      * 应用 UI 的字号只能来自 `UiDimens` 七档令牌，不再混用 Miuix `textStyles` 字号体系。
      *
      * 空态、主视觉、分组面板与信息抽屉此前还在用 `footnote1/2`、`body2`、`title2`、

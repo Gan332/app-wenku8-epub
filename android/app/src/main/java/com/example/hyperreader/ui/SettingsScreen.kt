@@ -225,7 +225,7 @@ private fun SettingsOverview(state: StudioUiState, viewModel: StudioViewModel) {
                 LazyColumn(
                     state = overviewListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = UiDimens.spaceM, bottom = UiDimens.spaceXL + LocalFloatingBarInset.current),
+                    contentPadding = PaddingValues(top = UiDimens.spaceL, bottom = UiDimens.spaceL + LocalFloatingBarInset.current),
                     verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
                 ) {
                     if (!wide) {
@@ -400,7 +400,7 @@ private fun SettingsRail(current: SettingsCategory?, onSelect: (SettingsCategory
                     )
                     Text(
                         category.title,
-                        fontSize = UiDimens.caption,
+                        fontSize = UiDimens.body,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
                     )
@@ -457,7 +457,7 @@ private fun AccountSection(state: StudioUiState, viewModel: StudioViewModel, onL
                 onClick = { confirmLogout = false; viewModel.logout() },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("确认退出") }
-            TextButton(text = "取消", onClick = { confirmLogout = false }, modifier = Modifier.fillMaxWidth())
+            TextButton(text = "取消", onClick = { confirmLogout = false }, modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin))
         }
     }
 }
@@ -1268,7 +1268,7 @@ internal fun SettingsScaffold(@Suppress("UNUSED_PARAMETER") title: String, @Supp
     //
     // 页名由顶栏给（`PageChrome.chromeTitle`，0.19.0-alpha05）：这里不再画一遍同名标题，
     // 返回也改由顶栏图标 + 系统返回键承载（`PageChrome.upTarget` → `CLOSE_SETTINGS`）。
-    Column(Modifier.fillMaxSize().padding(top = UiDimens.spaceS), verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
+    Column(Modifier.fillMaxSize().padding(top = UiDimens.spaceL), verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
         val listState = rememberLazyListState()
         Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(
@@ -1276,7 +1276,7 @@ internal fun SettingsScaffold(@Suppress("UNUSED_PARAMETER") title: String, @Supp
                 modifier = Modifier.fillMaxSize(),
                 // 左右内边距由宿主给一次（StudioApp 的 Column 已 padding(pagePadding)）：
                 // 这里再写一遍会让列表里的卡片比页内标题多缩进 16dp。
-                contentPadding = PaddingValues(bottom = UiDimens.spaceXL + LocalFloatingBarInset.current),
+                contentPadding = PaddingValues(bottom = UiDimens.spaceL + LocalFloatingBarInset.current),
                 verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
             ) {
                 items(blocks.size) { index -> blocks[index]() }

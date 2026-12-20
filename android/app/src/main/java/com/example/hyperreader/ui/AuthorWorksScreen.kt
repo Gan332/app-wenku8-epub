@@ -33,7 +33,10 @@ import top.yukonga.miuix.kmp.basic.TextButton
 fun AuthorWorksScreen(state: StudioUiState, viewModel: StudioViewModel, modifier: Modifier = Modifier) {
     val books = state.authorWorksBooks
     val listState = rememberLazyListState()
-    Column(modifier.fillMaxSize().padding(vertical = UiDimens.spaceS)) {
+    Column(
+        modifier.fillMaxSize().padding(top = UiDimens.spaceL),
+        verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
             verticalAlignment = Alignment.CenterVertically,
@@ -68,7 +71,7 @@ fun AuthorWorksScreen(state: StudioUiState, viewModel: StudioViewModel, modifier
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = UiDimens.spaceS),
+                    contentPadding = PaddingValues(bottom = UiDimens.spaceL),
                     verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
                 ) {
                     items(books, key = { it.id }) { book ->

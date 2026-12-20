@@ -67,7 +67,7 @@ fun BookmarkCenterScreen(
 
     Column(
         modifier = Modifier.fillMaxSize().padding(top = UiDimens.spaceL),
-        verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+        verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
     ) {
         // 页名与返回由顶栏给（PageChrome，0.19.0-alpha05）；页内不再画返回按钮。
 
@@ -82,8 +82,8 @@ fun BookmarkCenterScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(UiDimens.listGap),
-                    contentPadding = PaddingValues(bottom = UiDimens.spaceXL),
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
+                    contentPadding = PaddingValues(bottom = UiDimens.spaceL),
                 ) {
                     items(groups, key = { "${it.bookSource}:${it.hostBookId}" }) { group ->
                         BookmarkGroupCard(
@@ -177,7 +177,10 @@ private fun BookmarkGroupCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXXS),
+                ) {
                     Text(
                         group.displayTitle,
                         fontWeight = FontWeight.Bold,

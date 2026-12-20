@@ -62,8 +62,8 @@ fun ReadingStatsScreen(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = UiDimens.spaceL, bottom = UiDimens.spaceXL),
-        verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+            .padding(top = UiDimens.spaceL, bottom = UiDimens.spaceL + LocalFloatingBarInset.current),
+        verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
     ) {
         StudioHero(
             kicker = "READING RHYTHM",
@@ -91,7 +91,7 @@ fun ReadingStatsScreen(
         StudioPanel("阅读热力图") {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
+                horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
             ) {
                 listOf(0L to "自动", 13L to "13 周", 26L to "26 周", 52L to "52 周").forEach { (weeks, label) ->
                     ChoiceButton(
@@ -188,7 +188,7 @@ fun ReadingStatsScreen(
                 }
             }
         }
-        Text("按书籍统计", fontSize = UiDimens.section, fontWeight = FontWeight.Bold)
+        Text("按书籍统计", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)
         if (stats.bookSeconds.isEmpty()) {
             EmptyState(title = "还没有阅读记录", description = "打开阅读器后会自动累计时长与连续天数。")
         } else {
@@ -204,7 +204,7 @@ fun ReadingStatsScreen(
                         insideMargin = PaddingValues(UiDimens.spaceM),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXXS)) {
-                            Text(title, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(title, fontSize = UiDimens.bodyStrong, fontWeight = FontWeight.Bold, maxLines = 1)
                             Text(formatDuration(entry.value), color = secondaryTextColor(), fontSize = UiDimens.captionSmall)
                             LinearProgressIndicator(progress = entry.value.toFloat() / max, modifier = Modifier.fillMaxWidth().height(UiDimens.progressThickness))
                         }
@@ -281,7 +281,7 @@ private fun ReadingGoalCard(
             }
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
+                horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
             ) {
                 listOf(0, 15, 30, 45, 60, 90, 120).forEach { option ->
                     ChoiceButton(

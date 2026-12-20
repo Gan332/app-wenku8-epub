@@ -55,9 +55,13 @@ fun ConfigSection(
 ) {
     SettingsScaffold("配置导入导出", onBack, listOf(
         {
-            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(UiDimens.cardInset)) {
+            Card(
+                Modifier.fillMaxWidth(),
+                cornerRadius = UiDimens.panelCorner,
+                insideMargin = PaddingValues(UiDimens.spaceM),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS)) {
-                    Text("导出内容", fontWeight = FontWeight.Bold, fontSize = UiDimens.section)
+                    Text("导出内容", fontWeight = FontWeight.SemiBold, fontSize = UiDimens.section)
                     Text("仅主题与阅读器设置。", fontSize = UiDimens.caption, color = secondaryTextColor())
                 }
             }
