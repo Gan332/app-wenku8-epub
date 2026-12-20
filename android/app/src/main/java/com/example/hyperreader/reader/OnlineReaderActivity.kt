@@ -225,7 +225,7 @@ class OnlineReaderActivity : ComponentActivity() {
                             text = message,
                             modifier = Modifier.padding(UiDimens.spaceXL),
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            style = MiuixTheme.textStyles.body1,
+                            fontSize = UiDimens.body,
                         )
                         if (canVerify) {
                             Button(

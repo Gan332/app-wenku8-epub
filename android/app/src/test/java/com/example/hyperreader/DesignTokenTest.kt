@@ -483,11 +483,15 @@ class DesignTokenTest {
     }
 
     /**
-     * 应用 UI 的字号只能来自 `UiDimens` 七档令牌，不再混用 Miuix `textStyles` 字号体系。
+     * 宿主应用的字号只能来自 `UiDimens` 七档令牌，不再混用 Miuix `textStyles` 字号体系。
      *
      * 空态、主视觉、分组面板与信息抽屉此前还在用 `footnote1/2`、`body2`、`title2`、
      * `headline2`，与其它页面的 `UiDimens.*` 字号并存导致同层级标题大小不一。
      * `AppMiuixTheme.kt` 例外：读取 `textStyles` 只为把下载的 MiSans 字体族注入全部样式。
+     *
+     * 扫描范围是 `com/example/hyperreader` 整棵树（含 `reader/`、`auth/`、`settings/`），
+     * 在线阅读错误页最后残留的 `textStyles.body1` 也已改为 `UiDimens.body`。
+     * `com/xyreader` 保留上游样式体系，不在本守卫内。
      */
     @Test
     fun appUiTypeScaleComesFromUiDimens() {
@@ -495,24 +499,67 @@ class DesignTokenTest {
             .flatMap { dir -> sequenceOf(File(dir, "src/main/java"), File(dir, "app/src/main/java")) }
             .firstOrNull { it.isDirectory }
         requireNotNull(sourceRoot) { "未找到 src/main/java" }
-        val uiRoot = File(sourceRoot, "com/example/hyperreader/ui")
-        val offenders = uiRoot.listFiles().orEmpty()
+        val appRoot = File(sourceRoot, "com/example/hyperreader")
+        val offenders = appRoot.walkTopDown()
             .filter { it.isFile && it.extension == "kt" && it.name != "AppMiuixTheme.kt" }
             .flatMap { file ->
                 file.readLines().mapIndexedNotNull { index, line ->
-                    if (line.contains("MiuixTheme.textStyles.")) "${file.name}:${index + 1}: ${line.trim()}" else null
+                    if (line.contains("MiuixTheme.textStyles.")) {
+                        "${file.relativeTo(appRoot).path}:${index + 1}: ${line.trim()}"
+                    } else {
+                        null
+                    }
                 }
             }
+            .toList()
         assertTrue(
-            "应用 UI 混入了 Miuix textStyles 字号，请改用 UiDimens 字号令牌：\n" + offenders.joinToString("\n"),
+            "宿主应用混入了 Miuix textStyles 字号，请改用 UiDimens 字号令牌：\n" + offenders.joinToString("\n"),
             offenders.isEmpty(),
         )
 
+        val onlineReader = File(appRoot, "reader/OnlineReaderActivity.kt").readText()
+        assertTrue(
+            "在线阅读错误页正文必须使用 body 字号令牌",
+            onlineReader.contains("fontSize = UiDimens.body,"),
+        )
+
+        val uiRoot = File(appRoot, "ui")
         val stateBlocks = File(uiRoot, "StateBlocks.kt").readText()
         assertTrue("空态标题必须使用 title 字号令牌", stateBlocks.contains("fontSize = UiDimens.title"))
         val visuals = File(uiRoot, "StudioVisuals.kt").readText()
         assertTrue("主视觉标题必须使用 title 字号令牌", visuals.contains("fontSize = UiDimens.title"))
         assertTrue("主视觉与信息行正文必须使用 body 字号令牌", visuals.contains("fontSize = UiDimens.body"))
+    }
+
+    /**
+     * 阅读热力图不在绘制阶段排版文字，淡入也不驱动整页重组（0.19.0 滑动流畅度）。
+     *
+     * 此前月份与星期标签在 `DrawScope` 里每帧调用 `measurer.measure`，横向拖动与淡入时
+     * 每帧要重排 16 段文字（超过 `TextMeasurer` 默认 8 条缓存）；`appear` 又以 `by`
+     * 在组合期读取，淡入期间整页每帧重组。现在标签在组合期 `remember` 一次，`appear`
+     * 只在 Canvas 的绘制回调里读取。
+     */
+    @Test
+    fun heatmapPremeasuresLabelsAndAnimatesInDrawPhase() {
+        val sourceRoot = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
+            .flatMap { dir -> sequenceOf(File(dir, "src/main/java"), File(dir, "app/src/main/java")) }
+            .firstOrNull { it.isDirectory }
+        requireNotNull(sourceRoot) { "未找到 src/main/java" }
+        val source = File(sourceRoot, "com/example/hyperreader/ui/ReadingHeatmap.kt").readText()
+
+        assertTrue("未找到 drawHeatmap", source.contains("private fun DrawScope.drawHeatmap("))
+        val drawFn = source.substringAfter("private fun DrawScope.drawHeatmap(")
+        assertTrue(
+            "热力图标签应在组合期测量，drawHeatmap 内不得再调用 measurer.measure",
+            !drawFn.contains("measurer.measure("),
+        )
+        assertTrue("星期标签必须在组合期测量一次", source.contains("val weekdayLabels = remember("))
+        assertTrue("月份标签必须在组合期测量一次", source.contains("val monthLabels = remember("))
+        assertTrue(
+            "淡入进度只能在绘制阶段读取，避免整页逐帧重组",
+            source.contains("val appearState = animateFloatAsState(") &&
+                source.contains("appear = appearState.value,"),
+        )
     }
 
     /**

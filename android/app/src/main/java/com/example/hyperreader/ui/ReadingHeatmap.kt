@@ -30,7 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -331,6 +331,26 @@ fun ReadingHeatmap(
     val measurer = rememberTextMeasurer()
     // 轴标签颜色在组合期取一次：DrawScope 内不是 @Composable，读不到 MiuixTheme。
     val labelColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+    // 月份与星期标签在组合期各测一次：此前放在 DrawScope 里每帧重测，横向拖动与淡入时
+    // 每帧要排 16 段文字，超过 TextMeasurer 默认缓存，持续挤占绘制帧预算。
+    val weekdayLabels = remember(measurer, labelColor) {
+        val style = TextStyle(fontSize = AxisLabelSize, color = labelColor)
+        listOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY, DayOfWeek.SUNDAY).map { day ->
+            (day.value - 1) to measurer.measure(day.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault()), style)
+        }
+    }
+    val monthLabels = remember(grid, measurer, labelColor) {
+        val style = TextStyle(fontSize = AxisLabelSize, color = labelColor)
+        grid.monthColumns.mapNotNull { (column, yearMonth) ->
+            if (column >= grid.weeks.size) return@mapNotNull null
+            val text = if (yearMonth.month == Month.JANUARY) {
+                "${yearMonth.year}年"
+            } else {
+                yearMonth.month.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault())
+            }
+            column to measurer.measure(text, style)
+        }
+    }
     var selected by remember { mutableStateOf<LocalDate?>(null) }
     val scrollState = rememberScrollState()
 
@@ -345,7 +365,9 @@ fun ReadingHeatmap(
     // 用 appearTarget 先 false 再 true，否则 animateFloatAsState 首帧即终值、动画不会播。
     var appearTarget by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appearTarget = true }
-    val appear by animateFloatAsState(
+    // 保留 State 而不解构：appear 只在 Canvas 的绘制回调里读取，淡入期间只重绘网格，
+    // 不会每帧重组整页（图例与色阶映射都在这层）。
+    val appearState = animateFloatAsState(
         targetValue = if (appearTarget) 1f else 0f,
         animationSpec = tween(Motion.duration(UiDimens.MOTION_SLOW), easing = FastOutSlowInEasing),
         label = "heatmapAppear",
@@ -356,16 +378,14 @@ fun ReadingHeatmap(
         // 因此左侧周内标签固定不动，网格横向滚动（同 GitHub 贡献图的做法）。
         Row(Modifier.fillMaxWidth().height(GridHeight)) {
             Canvas(Modifier.size(SideLabelWidth, GridHeight)) {
-                val labelStyle = TextStyle(fontSize = AxisLabelSize, color = labelColor)
                 val gapPx = CellGap.toPx()
                 val pitch = CellSize.toPx() + gapPx
-                listOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY, DayOfWeek.SUNDAY).forEach { day ->
-                    val measured = measurer.measure(day.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault()), labelStyle)
+                weekdayLabels.forEach { (row, measured) ->
                     drawText(
                         measured,
                         topLeft = Offset(
                             x = (size.width - gapPx - measured.size.width).coerceAtLeast(0f),
-                            y = MonthLabelHeight.toPx() + (day.value - 1) * pitch,
+                            y = MonthLabelHeight.toPx() + row * pitch,
                         ),
                     )
                 }
@@ -398,9 +418,8 @@ fun ReadingHeatmap(
                     thresholds = thresholds,
                     colors = colors,
                     selected = selected,
-                    appear = appear,
-                    measurer = measurer,
-                    labelColor = labelColor,
+                    appear = appearState.value,
+                    monthLabels = monthLabels,
                 )
             }
         }
@@ -418,22 +437,14 @@ private fun DrawScope.drawHeatmap(
     colors: Map<HeatLevel, Color>,
     selected: LocalDate?,
     appear: Float,
-    measurer: TextMeasurer,
-    labelColor: Color,
+    monthLabels: List<Pair<Int, TextLayoutResult>>,
 ) {
     val pitch = cellSize + gap
-    val labelStyle = TextStyle(fontSize = AxisLabelSize, color = labelColor)
     val corner = CornerRadius(CellCorner.toPx())
 
-    // 月份标签（上游 `MonthHeader`：1 月带年份，其余只显示月份）。
-    grid.monthColumns.forEach { (column, yearMonth) ->
-        if (column >= grid.weeks.size) return@forEach
-        val text = if (yearMonth.month == Month.JANUARY) {
-            "${yearMonth.year}年"
-        } else {
-            yearMonth.month.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault())
-        }
-        val measured = measurer.measure(text, labelStyle)
+    // 月份标签（上游 `MonthHeader`：1 月带年份，其余只显示月份）已在组合期测好，
+    // 这里只做定位与绘制，滚动与淡入期间不再触发文字排版。
+    monthLabels.forEach { (column, measured) ->
         // 末列标签贴右缘时右对齐，避免月份在画布外被裁掉（此前直接跳过）。
         val x = (column * pitch).coerceAtMost(size.width - measured.size.width)
         drawText(measured, topLeft = Offset(x.coerceAtLeast(0f), 0f))
