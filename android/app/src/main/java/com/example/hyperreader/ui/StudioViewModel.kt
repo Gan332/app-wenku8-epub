@@ -2314,6 +2314,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun resetReaderFont() { viewModelScope.launch { settingsRepository.setReaderFontUri(null) } }
     fun applyImportedFont(path: String) { viewModelScope.launch { settingsRepository.setReaderFontUri(path) } }
 
+    /** 可选 MiSans 字体：下载状态由 [com.example.hyperreader.core.MiSansFontRepository] 统一持有。 */
+    val miSansFont: kotlinx.coroutines.flow.StateFlow<com.example.hyperreader.core.MiSansFontState> =
+        app.miSansFontRepository.state
+    fun downloadMiSansFont() { viewModelScope.launch { app.miSansFontRepository.download() } }
+    fun deleteMiSansFont() { app.miSansFontRepository.delete() }
+
     /**
      * 导出向导的目录解析（[ExportStep.RESOLVING] → [ExportStep.CHAPTERS]）。
      *

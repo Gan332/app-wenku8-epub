@@ -158,6 +158,7 @@ fun ExploreScreen(
                             items(
                                 items = visibleRows,
                                 key = { it.row.id },
+                                contentType = { "explore-row" },
                             ) { row ->
                                 ExploreRowSection(
                                     rowState = row,

@@ -58,7 +58,7 @@ data class NovelStyle(
     /** 字重；中文系统 fallback 字体也会按该选项加粗 */
     val fontWeight: NovelFontWeight = NovelFontWeight.NORMAL,
     /**
-     * 已解析的字体（系统族 / 内置字体 / 导入字体，含字重处理）。
+     * 已解析的字体（系统族 / MiSans / 导入字体，含字重处理）。
      * 由阅读器 ViewModel 构造；null 时按 [fontFamily] 走系统族兜底。
      */
     val typeface: Typeface? = null,

@@ -80,6 +80,13 @@ class Wenku8Application : Application() {
      */
     val appUpdateRepository: AppUpdateRepository by lazy { AppUpdateRepository(this) }
     /**
+     * 可选 MiSans 字体下载：独立客户端访问本仓库 Release，不参与 wenku8 限流与会话。
+     * 文件落在 filesDir/fonts/misansvf.ttf，由阅读器与界面主题共同读取。
+     */
+    val miSansFontRepository: com.example.hyperreader.core.MiSansFontRepository by lazy {
+        com.example.hyperreader.core.MiSansFontRepository(this)
+    }
+    /**
      * 探索页的公开榜使用独立的**无会话**客户端：只带 `cf_clearance`，不沿用会话 Cookie。
      *
      * 同一实例同时注入 [ExploreRepository]（缺失卡片补全）与 [bookSource]

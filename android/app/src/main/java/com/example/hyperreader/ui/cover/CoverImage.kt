@@ -70,16 +70,15 @@ fun CoverImage(
             modifier = modifier.background(MiuixTheme.colorScheme.background).padding(UiDimens.spaceXXS),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = when {
-                    key == null -> "无封面"
-                    failed -> "加载失败"
-                    else -> "加载中"
-                },
-                fontSize = UiDimens.captionSmall,
-                textAlign = TextAlign.Center,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-            )
+            // 加载中只画占位底色：封面轨道快速滑动时避免每张卡都排版一段文字。
+            if (key == null || failed) {
+                Text(
+                    text = if (key == null) "无封面" else "加载失败",
+                    fontSize = UiDimens.captionSmall,
+                    textAlign = TextAlign.Center,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                )
+            }
         }
     }
 }

@@ -52,7 +52,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.hyperreader.R
 import com.xyreader.core.ReaderDimens
 import com.xyreader.core.ImageQuality
 import com.xyreader.core.ImageScale
@@ -351,10 +350,11 @@ private fun BrightnessCard(brightness: Float?, onBrightness: (Float?) -> Unit) {
 
 // ---------- 组 3：字体 ----------
 
-/** 字体选择（系统族 / 内置 / 导入）+ 字重 + 字号；仅文字小说生效 */
+/** 字体选择（系统族 / MiSans / 导入）+ 字重 + 字号；仅文字小说生效 */
 @Composable
 private fun FontGroupPage(prefs: ReaderPrefs, onUpdate: ((ReaderPrefs) -> ReaderPrefs) -> Unit) {
     val context = LocalContext.current
+    val misansFile = remember { NovelFonts.misansFile(context) }
     var imported by remember { mutableStateOf(NovelFonts.listImported(context)) }
     var importError by remember { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(
@@ -381,6 +381,7 @@ private fun FontGroupPage(prefs: ReaderPrefs, onUpdate: ((ReaderPrefs) -> Reader
         FontListCard(
             prefs = prefs,
             imported = imported,
+            misansFile = misansFile,
             onSelectFamily = { family ->
                 onUpdate { it.copy(novelFontFamily = family, novelCustomFont = null) }
             },
@@ -423,20 +424,20 @@ private fun FontGroupPage(prefs: ReaderPrefs, onUpdate: ((ReaderPrefs) -> Reader
             onChange = { value -> onUpdate { it.copy(novelChapterNewPage = value) } },
         )
         Text(
-            "内置字体：霞鹜文楷（SIL OFL 1.1）、朱雀仿宋（SIL OFL 1.1 · 璇玑造字）、" +
-                "MiSans（© 小米科技，依其字体许可用于本应用）。" +
-                "导入字体仅存本机，版权归字体作者所有。",
+            "MiSans（© 小米科技，依其字体许可用于本应用）需在「设置 → 阅读器设置 → MiSans 字体」下载，" +
+                "未下载时不在上方列表显示。导入字体仅存本机，版权归字体作者所有。",
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
     }
 }
 
-/** 字体列表：系统三族 + 内置 + 已导入；每行用该字体本身渲染名称作预览 */
+/** 字体列表：系统三族 + MiSans + 已导入；每行用该字体本身渲染名称作预览 */
 @Composable
 private fun FontListCard(
     prefs: ReaderPrefs,
     imported: List<File>,
+    misansFile: File,
     onSelectFamily: (NovelFontFamily) -> Unit,
     onSelectImported: (File) -> Unit,
     onDeleteImported: (File) -> Unit,
@@ -452,8 +453,10 @@ private fun FontListCard(
             )
             Spacer(Modifier.height(ReaderDimens.spaceXXS))
 
-            NovelFontFamily.entries.forEach { family ->
-                val familyPreview = remember(family) { previewFamilyOf(family) }
+            NovelFontFamily.entries
+                .filter { it != NovelFontFamily.BUNDLED_MISANS || misansFile.isFile }
+                .forEach { family ->
+                val familyPreview = remember(family, misansFile) { previewFamilyOf(family, misansFile) }
                 FontRow(
                     title = family.label,
                     selected = prefs.novelCustomFont == null && prefs.novelFontFamily == family,
@@ -526,12 +529,14 @@ private fun FontRow(
     }
 }
 
-/** 字体族 → Compose 预览用 FontFamily：系统族走泛型族，内置字体走 res/font 资源 */
-private fun previewFamilyOf(family: NovelFontFamily): FontFamily = when (family) {
+/** 字体族 → Compose 预览用 FontFamily：系统族走泛型族，MiSans 走已下载文件 */
+private fun previewFamilyOf(family: NovelFontFamily, misansFile: File): FontFamily? = when (family) {
     NovelFontFamily.SYSTEM_SANS -> FontFamily.SansSerif
     NovelFontFamily.SYSTEM_SERIF -> FontFamily.Serif
     NovelFontFamily.SYSTEM_MONOSPACE -> FontFamily.Monospace
-    NovelFontFamily.BUNDLED_MISANS -> FontFamily(Font(R.font.misansvf))
+    NovelFontFamily.BUNDLED_MISANS -> misansFile
+        .takeIf { it.isFile }
+        ?.let { file -> runCatching { FontFamily(Font(file)) }.getOrNull() }
 }
 
 // ---------- 共用组件 ----------

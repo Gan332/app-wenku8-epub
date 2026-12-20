@@ -68,12 +68,12 @@ enum class NovelFontSize(val label: String, val sp: Float) {
 }
 
 /**
- * 小说字体：系统三族（无需下载）+ 内置 MiSans（随 APK 打包）。
+ * 小说字体：系统三族（无需下载）+ 可选下载的 MiSans。
  * 「导入字体」添加的自定义字体不占枚举位——见 [ReaderPrefs.novelCustomFont]。
  *
- * 0.14.0 起只内置 MiSans：霞鹜文楷（13.9MB）与朱雀仿宋（8.8MB）已移除，
- * APK 因此减约 23MB。已存配置里若还是那两个值，由 `XyReaderPrefsStore` 的
- * `coerceInputValues` 回退到默认值，不会崩。
+ * MiSans 不再随 APK 打包（约 19 MB）：由宿主下载到 filesDir/fonts/misansvf.ttf，
+ * 未下载时回退系统无衬线。枚举值保留以兼容已存配置；旧版霞鹜文楷 / 朱雀仿宋
+ * 的存量值由 `XyReaderPrefsStore` 的 `coerceInputValues` 回退到默认值，不会崩。
  */
 @Serializable
 enum class NovelFontFamily(val label: String) {
@@ -131,7 +131,7 @@ data class ReaderPrefs(
     val novelFontSize: NovelFontSize = NovelFontSize.MEDIUM,
     /** 文字小说字号（sp）；保留旧枚举以兼容已存配置与调用方 */
     val novelFontSizeSp: Float = novelFontSize.sp,
-    /** 文字小说字体族：系统族或内置字体 */
+    /** 文字小说字体族：系统族或已下载的 MiSans */
     val novelFontFamily: NovelFontFamily = NovelFontFamily.SYSTEM_SANS,
     /**
      * 导入的自定义字体文件名（位于应用私有 fonts 目录）。非空时优先于

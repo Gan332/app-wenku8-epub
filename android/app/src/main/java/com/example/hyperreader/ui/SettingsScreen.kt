@@ -793,6 +793,7 @@ private fun PreviewDot(color: Color) {
 @Composable
 private fun ReaderSection(state: StudioUiState, viewModel: StudioViewModel, onImportFont: () -> Unit) {
     val settings = state.readerSettings
+    val miSans by viewModel.miSansFont.collectAsStateWithLifecycle(initialValue = viewModel.miSansFont.value)
     val stripGaps by viewModel.stripCjkGaps.collectAsStateWithLifecycle(initialValue = true)
     val backgrounds = ReaderBackground.entries
     SettingsScaffold("阅读器设置", viewModel::backSettings, listOf(
@@ -961,9 +962,37 @@ private fun ReaderSection(state: StudioUiState, viewModel: StudioViewModel, onIm
             }
         },
         {
-            StudioPanel("字体") {
+            StudioPanel("MiSans 字体") {
                 Text(
-                    text = settings.fontUri?.let { "当前：${it.substringAfterLast('/')}" } ?: "当前：MiSans（默认）",
+                    text = when {
+                        miSans.downloading -> "正在下载 ${miSans.progress}%"
+                        miSans.downloaded -> "已下载 · 应用界面与阅读器可用"
+                        else -> "未下载 · 约 19 MB"
+                    },
+                    fontSize = UiDimens.caption,
+                    color = secondaryTextColor(),
+                )
+                miSans.error?.let { message ->
+                    Text(message, fontSize = UiDimens.captionSmall, color = MiuixTheme.colorScheme.error)
+                }
+                if (!miSans.downloading) {
+                    TextButton(
+                        text = if (miSans.downloaded) "删除 MiSans" else "下载 MiSans（约 19 MB）",
+                        onClick = if (miSans.downloaded) viewModel::deleteMiSansFont else viewModel::downloadMiSansFont,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text(
+                    "下载后应用界面与阅读器自动启用；删除后回退系统字体。字体经 gh-proxy.org 下载，不携带登录信息。",
+                    fontSize = UiDimens.captionSmall,
+                    color = tertiaryTextColor(),
+                )
+            }
+        },
+        {
+            StudioPanel("阅读字体") {
+                Text(
+                    text = settings.fontUri?.let { "当前：${it.substringAfterLast('/')}" } ?: "当前：跟随阅读器字体设置",
                     fontSize = UiDimens.caption,
                     color = secondaryTextColor(),
                 )
