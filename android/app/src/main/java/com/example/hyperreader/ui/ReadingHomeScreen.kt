@@ -117,7 +117,6 @@ fun ReadingHomeScreen(
                     StudioHero(
                         kicker = "START HERE",
                         title = "从一本书开始",
-                        description = "书架里的书会自动保存阅读位置。读过的内容会出现在这里，下次打开就能接着读。",
                     ) {
                         TextButton(text = "打开书架", onClick = onOpenBookshelf)
                         TextButton(text = "去探索", onClick = onOpenExplore)

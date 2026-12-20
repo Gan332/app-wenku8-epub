@@ -184,6 +184,9 @@ private const val PAGE_ZOOM = 2.5f
 /** 上下滚动模式视口外预渲染页数（前、后各若干页） */
 private const val VERTICAL_PREFETCH_PAGES = 2
 
+/** 目录跳到未加载章节时最多顺带抓取的章数；超过则从目标章重开页轴，避免串行抓几十章。 */
+private const val MAX_SEQUENTIAL_CHAPTER_JUMP = 2
+
 /** 顶部悬浮状态的时间格式（本地时区）。 */
 private val STATUS_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -524,14 +527,17 @@ fun ReaderScreen(
                     }
                 }
                 val firstLoadedOutline = state.chapterOutline.indexOfFirst { it.loaded }
-                // 目录跳章：已加载章节直接跳页；后续章节按需续抓；起点之前则交给宿主重开。
+                val firstUnloadedOutline = state.chapterOutline.indexOfFirst { !it.loaded }
+                // 目录跳章：已加载章节直接跳页；后续章节按需续抓；起点之前或跨度太大则交给宿主重开。
                 val jumpToChapter: (Int) -> Unit = { index ->
                     val outline = state.chapterOutline.getOrNull(index)
                     if (outline?.startPage != null) {
                         jumpTo(outline.startPage)
                     } else {
                         showDirectory = false
-                        if (firstLoadedOutline >= 0 && index < firstLoadedOutline && onOpenChapter != null) {
+                        val tooFarAhead = firstUnloadedOutline >= 0 &&
+                            index - firstUnloadedOutline > MAX_SEQUENTIAL_CHAPTER_JUMP
+                        if (onOpenChapter != null && (index < firstLoadedOutline || tooFarAhead)) {
                             onOpenChapter(index)
                         } else {
                             scope.launch {
@@ -908,6 +914,8 @@ private fun ReaderPagerArea(
                             )
                         },
                     pageSpacing = 0.dp, // 页与页零间距
+                    // 预组合前后各一页：拖动时邻页已按 VM 预载的位图就位，减少空白帧
+                    beyondViewportPageCount = 1,
                     // 锁定不影响翻页（防误触只拦点击）；缩放中（scale > 1）把拖动让给图片平移
                     userScrollEnabled = pageZoom.scale <= 1f,
                 ) { page ->

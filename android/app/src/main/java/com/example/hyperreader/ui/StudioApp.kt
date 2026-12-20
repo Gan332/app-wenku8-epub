@@ -804,7 +804,6 @@ private fun ExportScreen(state: StudioUiState, viewModel: StudioViewModel) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("包含书籍封面", fontSize = UiDimens.bodyStrong, fontWeight = FontWeight.Bold)
-                        Text("封面下载失败不会阻止正文导出", fontSize = UiDimens.captionSmall, color = secondaryTextColor())
                     }
                     Switch(checked = state.includeCover, onCheckedChange = viewModel::setCover)
                 }

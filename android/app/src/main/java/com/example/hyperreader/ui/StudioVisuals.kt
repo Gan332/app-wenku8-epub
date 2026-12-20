@@ -63,7 +63,7 @@ fun StudioBackdrop(
 fun StudioHero(
     kicker: String,
     title: String,
-    description: String,
+    description: String = "",
     modifier: Modifier = Modifier,
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
@@ -98,11 +98,13 @@ fun StudioHero(
                 fontWeight = FontWeight.Bold,
                 color = colors.onSurface,
             )
-            Text(
-                description,
-                fontSize = UiDimens.body,
-                color = secondaryTextColor(),
-            )
+            if (description.isNotBlank()) {
+                Text(
+                    description,
+                    fontSize = UiDimens.body,
+                    color = secondaryTextColor(),
+                )
+            }
             actions?.let {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceS),

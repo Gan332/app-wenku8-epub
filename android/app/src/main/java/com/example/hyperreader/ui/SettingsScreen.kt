@@ -1019,7 +1019,6 @@ private fun CatalogSection(state: StudioUiState, viewModel: StudioViewModel, onI
             StudioPanel("本地索引") {
                 Text("已缓存 ${state.catalogSize} 本", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)
                 Text(updated, fontSize = UiDimens.caption, color = secondaryTextColor())
-                Text("搜索与探索均基于本地索引，断网可用。", fontSize = UiDimens.captionSmall, color = tertiaryTextColor())
             }
         },
         { SectionTitle("维护") },
@@ -1108,14 +1107,6 @@ private fun CatalogSection(state: StudioUiState, viewModel: StudioViewModel, onI
                     modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin),
                 )
             }
-        },
-        { SectionTitle("数据来源") },
-        {
-            Text(
-                "仅访问 wenku8 对匿名访客公开的页面：书籍详情、同作者作品、年度精选与月度新书榜。抓取不携带登录 Cookie，并遵守 1 秒/请求限流与 429 退避。",
-                fontSize = UiDimens.captionSmall,
-                color = secondaryTextColor(),
-            )
         },
         { SectionTitle("文件") },
         { TextButton(text = "导入 EPUB 文件", onClick = onImportEpub, modifier = Modifier.fillMaxWidth().heightIn(min = UiDimens.touchMin)) },

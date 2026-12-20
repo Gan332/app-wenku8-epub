@@ -68,7 +68,6 @@ fun ReadingStatsScreen(
         StudioHero(
             kicker = "READING RHYTHM",
             title = "把阅读变成一条可见的轨迹",
-            description = "这里记录累计时长、连续天数与每本书的投入。数据只保存在本机。",
         )
         ReadingGoalCard(
             todaySeconds = todaySeconds,
@@ -101,11 +100,7 @@ fun ReadingStatsScreen(
                     )
                 }
             }
-            Text(
-                if (heatWeeks == 0L) "自动：从最早记录铺到本周" else "固定显示最近 $heatWeeks 周",
-                fontSize = UiDimens.captionSmall,
-                color = secondaryTextColor(),
-            )
+
             ReadingHeatmap(
                 dailySeconds = stats.dailySeconds,
                 weeks = heatWeeks,
@@ -179,13 +174,7 @@ fun ReadingStatsScreen(
                         )
                     }
                 }
-                if (stats.recentSessions.size > 8) {
-                    Text(
-                        "只显示最近 8 条，完整记录仍在每日统计里。",
-                        fontSize = UiDimens.captionSmall,
-                        color = tertiaryTextColor(),
-                    )
-                }
+
             }
         }
         Text("按书籍统计", fontSize = UiDimens.section, fontWeight = FontWeight.SemiBold)
@@ -258,9 +247,7 @@ private fun ReadingGoalCard(
                     fontSize = UiDimens.captionSmall,
                 )
             }
-            if (goalMinutes <= 0) {
-                Text("设置一个每日目标，热力图之外也能看到今天的进度。", fontSize = UiDimens.captionSmall, color = secondaryTextColor())
-            } else {
+            if (goalMinutes > 0) {
                 LinearProgressIndicator(
                     progress = progress,
                     modifier = Modifier.fillMaxWidth().height(UiDimens.progressThickness),

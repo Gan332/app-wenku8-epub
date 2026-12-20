@@ -615,5 +615,44 @@ class DesignTokenTest {
             readerWindow.contains("isNavigationBarContrastEnforced = false"),
         )
     }
+
+    /**
+     * 页面说明要精简，阅读器翻页要跟手。
+     *
+     * 用户反馈「小字说明太多」：首页/统计/配置/设置/导出摘要里的复述型说明已删除，
+     * 这里锁住它们不会被悄悄加回来。阅读器侧锁两件事：横向翻页预组合相邻页
+     * （beyondViewportPageCount），以及目录远跳改为从目标章重开页轴，
+     * 不再串行抓取中间章节。
+     */
+    @Test
+    fun captionsStayLeanAndReaderJumpsEfficiently() {
+        val sourceRoot = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
+            .flatMap { dir -> sequenceOf(File(dir, "src/main/java"), File(dir, "app/src/main/java")) }
+            .firstOrNull { it.isDirectory }
+        requireNotNull(sourceRoot) { "未找到 src/main/java" }
+
+        val removed = mapOf(
+            "com/example/hyperreader/ui/ReadingStatsScreen.kt" to
+                listOf("这里记录累计时长", "只显示最近 8 条", "设置一个每日目标"),
+            "com/example/hyperreader/ui/ReadingHomeScreen.kt" to
+                listOf("书架里的书会自动保存阅读位置"),
+            "com/example/hyperreader/ui/ConfigSection.kt" to
+                listOf("导出包含什么", "绝不包含", "导入规则"),
+            "com/example/hyperreader/ui/SettingsScreen.kt" to
+                listOf("搜索与探索均基于本地索引", "仅访问 wenku8 对匿名访客公开的页面"),
+            "com/example/hyperreader/ui/StudioApp.kt" to
+                listOf("封面下载失败不会阻止正文导出"),
+        )
+        removed.forEach { (path, literals) ->
+            val text = File(sourceRoot, path).readText()
+            literals.forEach { literal ->
+                assertTrue("$path 不应再包含冗余小字：$literal", !text.contains(literal))
+            }
+        }
+
+        val reader = File(sourceRoot, "com/xyreader/reader/ReaderScreen.kt").readText()
+        assertTrue("横向翻页应预组合相邻页", reader.contains("beyondViewportPageCount = 1,"))
+        assertTrue("目录远跳应从目标章重开页轴", reader.contains("MAX_SEQUENTIAL_CHAPTER_JUMP"))
+    }
 }
 
