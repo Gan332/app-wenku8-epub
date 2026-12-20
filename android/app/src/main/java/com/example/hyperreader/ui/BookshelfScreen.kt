@@ -197,6 +197,8 @@ fun BookshelfScreen(
                         modifier = Modifier.weight(1f),
                         fontSize = UiDimens.captionSmall,
                         color = tertiaryTextColor(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (state.bookshelf.any { it.isRemoteSource }) {
                         TextButton(
@@ -638,8 +640,8 @@ private fun BookshelfGroupHeader(section: BookshelfSection, expanded: Boolean, o
         ) {
             Text(
                 section.group.title(section.entries.size),
-                fontSize = UiDimens.bodyStrong,
-                fontWeight = FontWeight.Bold,
+                fontSize = UiDimens.section,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
             // 展开 / 收起用两个图标而不是旋转箭头：MiuiX 图标集里没有可旋转的展开箭头，

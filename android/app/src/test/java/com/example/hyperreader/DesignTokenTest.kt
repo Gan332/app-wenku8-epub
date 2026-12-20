@@ -221,6 +221,29 @@ class DesignTokenTest {
     }
 
     /**
+     * 阅读页与书架页共享同一套竖向节奏（0.19.0 UI 细节优化）。
+     *
+     * 两页顶部留白此前一个是 6dp、一个是 18dp，底部与区块间距也各不相同，
+     * 切 tab 时内容起始位置会上下跳动；区块标题与书卡书名也各用一套字号。
+     * 这里锁住两页的顶部 / 底部留白与共享的 section 区块字号。
+     */
+    @Test
+    fun readingAndShelfSharePageRhythm() {
+        val sourceRoot = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
+            .flatMap { dir -> sequenceOf(File(dir, "src/main/java"), File(dir, "app/src/main/java")) }
+            .firstOrNull { it.isDirectory }
+        requireNotNull(sourceRoot) { "未找到 src/main/java" }
+
+        val paddingLine = "contentPadding = PaddingValues(top = UiDimens.spaceL, bottom = UiDimens.spaceL + LocalFloatingBarInset.current)"
+        listOf("ReadingHomeScreen.kt", "BookshelfScreen.kt").forEach { name ->
+            val source = File(sourceRoot, "com/example/hyperreader/ui/$name").readText()
+            assertTrue("$name 的页面上下留白未对齐", source.contains(paddingLine))
+        }
+        val sectionHeader = File(sourceRoot, "com/example/hyperreader/ui/SectionHeader.kt").readText()
+        assertTrue("区块标题必须使用 section 字号令牌", sectionHeader.contains("fontSize = UiDimens.section"))
+    }
+
+    /**
      * 主导航必须保持四项且顺序与 LNR `MainDestination` 一致（AGENTS §4.6.1）。
      *
      * 0.19.0 之前是三项（书架/探索/设置），对齐上游后加入「阅读」并置为默认首屏。

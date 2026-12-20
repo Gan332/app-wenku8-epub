@@ -102,8 +102,8 @@ fun ReadingHomeScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = UiDimens.spaceS, bottom = UiDimens.spaceXL + LocalFloatingBarInset.current),
-            verticalArrangement = Arrangement.spacedBy(UiDimens.spaceL),
+            contentPadding = PaddingValues(top = UiDimens.spaceL, bottom = UiDimens.spaceL + LocalFloatingBarInset.current),
+            verticalArrangement = Arrangement.spacedBy(UiDimens.spaceM),
         ) {
             if (!bookshelfLoaded) {
                 item(key = "loading") {
@@ -168,7 +168,13 @@ fun ReadingHomeScreen(
 @Composable
 private fun ReadingHomeSkeleton() {
     ShimmerGroup {
-        StudioPanel {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(UiDimens.heroCorner))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .padding(UiDimens.spaceL),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceL),
@@ -182,12 +188,13 @@ private fun ReadingHomeSkeleton() {
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+                    verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
                 ) {
-                    ShimmerLine(Modifier.fillMaxWidth(0.35f), heightDp = 12)
-                    ShimmerLine(Modifier.fillMaxWidth(0.88f), heightDp = 24)
-                    ShimmerLine(Modifier.fillMaxWidth(), heightDp = 14)
+                    ShimmerLine(Modifier.fillMaxWidth(0.35f), heightDp = 16)
+                    ShimmerLine(Modifier.fillMaxWidth(0.88f), heightDp = 28)
+                    ShimmerLine(Modifier.fillMaxWidth(), heightDp = 18)
                     ShimmerLine(Modifier.fillMaxWidth(0.7f), heightDp = 8)
+                    ShimmerLine(Modifier.fillMaxWidth(0.3f), heightDp = 18)
                 }
             }
         }
@@ -199,7 +206,7 @@ private fun ReadingHomeSkeleton() {
 private fun ReadingHomeRailSkeleton() {
     ShimmerGroup {
         Column(verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS)) {
-            ShimmerBlock(Modifier.fillMaxWidth(0.3f).height(UiDimens.touchMin))
+            ShimmerBlock(Modifier.fillMaxWidth(0.3f).height(UiDimens.indicator))
             Row(horizontalArrangement = Arrangement.spacedBy(UiDimens.spaceM)) {
                 repeat(3) {
                     Column(
@@ -210,10 +217,10 @@ private fun ReadingHomeRailSkeleton() {
                             Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(LnrDimens.POSTER_ASPECT)
-                                .clip(RoundedCornerShape(UiDimens.panelCorner)),
+                                .clip(RoundedCornerShape(UiDimens.cardCorner)),
                         )
-                        ShimmerLine(Modifier.fillMaxWidth(0.88f), heightDp = 14)
-                        ShimmerLine(Modifier.fillMaxWidth(0.45f), heightDp = 10)
+                        ShimmerLine(Modifier.fillMaxWidth(0.88f), heightDp = 20)
+                        ShimmerLine(Modifier.fillMaxWidth(0.45f), heightDp = 16)
                     }
                 }
             }
@@ -262,7 +269,7 @@ private fun ContinueReadingCard(
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(UiDimens.spaceS),
+                verticalArrangement = Arrangement.spacedBy(UiDimens.spaceXS),
             ) {
                 Text(
                     "继续阅读",
@@ -343,14 +350,14 @@ private fun RecentBookCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(LnrDimens.POSTER_ASPECT)
-                .clip(RoundedCornerShape(UiDimens.panelCorner))
+                .clip(RoundedCornerShape(UiDimens.cardCorner))
                 .background(MiuixTheme.colorScheme.surfaceContainerHigh)
                 .padding(UiDimens.spaceXXS),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(UiDimens.panelCorner))
+                    .clip(RoundedCornerShape(UiDimens.cardCorner))
                     .background(MiuixTheme.colorScheme.surface),
             ) {
                 CoverImage(
@@ -363,8 +370,8 @@ private fun RecentBookCard(
         }
         Text(
             entry.title,
-            fontSize = UiDimens.caption,
-            fontWeight = FontWeight.Medium,
+            fontSize = UiDimens.bodyStrong,
+            fontWeight = FontWeight.Bold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )

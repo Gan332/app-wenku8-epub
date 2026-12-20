@@ -15,8 +15,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 分区标题行：左侧标题，右侧可选操作。
  *
  * 对齐 KernelSU Style UI Kit 的扁平分区标题：不再在标题前画一条主题色竖条，
- * 层级只由字号、字重与次级色表达。行尾有按钮时（如「本地书目」的「更新缓存」）
- * 需要 48dp 行高才够触摸目标，纯文字标题则由 [minRowHeight] 显式区分。
+ * 层级只由字号与字重表达；字号取 [UiDimens.section]，与探索行标题、书架分组头一致。
+ * 行尾有按钮时（如「本地书目」的「更新缓存」）需要 48dp 行高才够触摸目标，
+ * 纯文字标题则由 [minRowHeight] 显式区分。
  */
 @Composable
 internal fun SectionHeader(
@@ -33,9 +34,8 @@ internal fun SectionHeader(
         Text(
             title,
             modifier = Modifier.weight(1f),
-            style = MiuixTheme.textStyles.headline2,
+            fontSize = UiDimens.section,
             fontWeight = FontWeight.SemiBold,
-            color = secondaryTextColor(),
         )
         trailing?.invoke()
     }
